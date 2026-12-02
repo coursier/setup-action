@@ -164,7 +164,7 @@ mirrors: |
 - memory settings: `-Xmx<size>`, `-Xms<size>` and `-Xss<size>`, such as `-Xmx2g`,
 - HotSpot options: `-XX:+<option>`, `-XX:-<option>` or `-XX:<option>=<value>`, such as `-XX:+UseG1GC`.
 
-Each argument can be prefixed with `-J`, as on the `cs` command line. Other arguments are rejected.
+Each argument can be prefixed with `-J`, as on the `cs` command line. Other arguments are rejected, as are `-XX:OnError` and `-XX:OnOutOfMemoryError`, which run commands.
 
 Separate arguments with spaces, or put one argument per line. When the input spans several lines, each non-empty line is one argument, so property values can contain spaces. A single line ending with a newline, as with `extraJvmArgs: |`, is split on spaces if that gives valid arguments, and is one argument otherwise:
 
