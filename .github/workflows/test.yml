@@ -249,6 +249,30 @@ jobs:
           exit 1
         fi
 
+    # test that a property value with spaces, on a single line of a YAML block
+    # scalar, reaches cs as a single argument (see the extraJvmArgs test of the
+    # test job). Installing a JVM fetches the JVM index through the coursier
+    # cache. This changes JAVA_HOME, so keep it last.
+    - name: Test extraJvmArgs passes property values with spaces to cs
+      uses: ./
+      with:
+        launcher: ${{ matrix.launcher }}
+        jvm: '17'
+        apps: ''
+        extraJvmArgs: |
+          -Dcoursier.cache=.ci-tmp/jvm launcher cache
+    - name: Verify extraJvmArgs changed the coursier cache location
+      shell: bash
+      run: |
+        index_dir=".ci-tmp/jvm launcher cache/https/github.com/coursier/jvm-index/raw/master"
+        if [ -n "$(find "$index_dir" -type f -name '*.json' 2>/dev/null)" ]; then
+          echo "extraJvmArgs correctly passed to cs (JVM index cached under the custom cache)"
+        else
+          echo "::error::extraJvmArgs test: no JVM index found under $index_dir"
+          find .ci-tmp || true
+          exit 1
+        fi
+
   test-invalid-java-home:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
@@ -559,6 +583,10 @@ jobs:
           exit 1
         fi
         check_log unpinned-version '::error::requireChecksum is enabled, but there are no pinned checksums for Coursier 2.1.25'
+
+        # the default version has pinned checksums: the downloaded launcher is verified
+        run_action pinned-version INPUT_REQUIRECHECKSUM=true RUNNER_TOOL_CACHE="$RUNNER_TEMP/empty-tool-cache" || { cat .ci-tmp/pinned-version/log; exit 1; }
+        check_log pinned-version 'Verified SHA-256 of cs-'
 
   test-jvm-index:
     runs-on: ubuntu-latest
