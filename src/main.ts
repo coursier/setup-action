@@ -573,15 +573,37 @@ function isPropertyArg(arg: string): boolean {
   return arg.startsWith('-J-D')
 }
 
-async function cs(config: Config, coursier: Coursier, ...args: string[]): Promise<string> {
+// Builds the arguments of a cs command. The repository options, when given, go right after the
+// command name: cs java stops parsing its own options at the first one it doesn't know (such
+// as -version, passed to java), so options after it would never reach cs. Commands like
+// cs version or cs --help don't take repository options at all.
+export function csCommandArgs(
+  command: string,
+  args: string[],
+  repositories?: { disableDefaultRepos: boolean; customRepositories: string[] },
+): string[] {
+  const repositoryArgs = repositories
+    ? [
+        ...(repositories.disableDefaultRepos ? ['--no-default'] : []),
+        ...repositories.customRepositories.flatMap(repo => ['-r', repo]),
+      ]
+    : []
+  return [command, ...repositoryArgs, ...args]
+}
+
+// Runs a cs command, with the extraJvmArgs. withRepositories adds the repository options
+// (customRepositories / disableDefaultRepos), for the commands that download things.
+async function cs(
+  config: Config,
+  coursier: Coursier,
+  command: string,
+  args: string[] = [],
+  withRepositories = false,
+): Promise<string> {
   const extraJvmArgs = coursier.propertiesOnly
     ? config.extraJvmArgs.filter(isPropertyArg)
     : config.extraJvmArgs
-  const csArgs = [
-    ...args,
-    ...(config.disableDefaultRepos ? ['--no-default'] : []),
-    ...config.customRepositories.flatMap(repo => ['-r', repo]),
-  ]
+  const csArgs = csCommandArgs(command, args, withRepositories ? config : undefined)
 
   if (coursier.jar) {
     return execOutput('java', [
@@ -706,11 +728,9 @@ export async function run(): Promise<void> {
     const coursier = await core.group('Install Coursier', async () => {
       const coursier = await installCoursier(config)
       await cs(config, coursier, '--help')
-      // cs is on the PATH now. Call it directly rather than via cs(), as `cs version`
-      // rejects the --no-default / -r options that cs() may append.
       let installedVersion = ''
       try {
-        installedVersion = await execOutput('cs', ['version'])
+        installedVersion = await cs(config, coursier, 'version')
       } catch (error: unknown) {
         core.debug(`cs version failed: ${error instanceof Error ? error.message : String(error)}`)
       }
@@ -733,8 +753,14 @@ export async function run(): Promise<void> {
         core.info(`skipping, JVM is already installed in ${existingJavaHome.javaHome}`)
         core.setOutput('java-home', existingJavaHome.javaHome)
       } else {
-        await cs(config, coursier, 'java', ...jvmArg, ...jvmIndexArg, '-version')
-        const csJavaHome = await cs(config, coursier, 'java-home', ...jvmArg, ...jvmIndexArg)
+        await cs(config, coursier, 'java', [...jvmArg, ...jvmIndexArg, '-version'], true)
+        const csJavaHome = await cs(
+          config,
+          coursier,
+          'java-home',
+          [...jvmArg, ...jvmIndexArg],
+          true,
+        )
         core.exportVariable('JAVA_HOME', csJavaHome)
         core.addPath(path.join(csJavaHome, 'bin'))
         core.setOutput('java-home', csJavaHome)
@@ -747,7 +773,7 @@ export async function run(): Promise<void> {
         const coursierBinDir = path.join(os.homedir(), 'cs', 'bin')
         core.exportVariable('COURSIER_BIN_DIR', coursierBinDir)
         core.addPath(coursierBinDir)
-        await cs(config, coursier, 'install', '--contrib', ...apps)
+        await cs(config, coursier, 'install', ['--contrib', ...apps], true)
         core.setOutput('cs-bin-dir', coursierBinDir)
       }
     })
