@@ -51,7 +51,7 @@ jobs:
         shell: bash
         run: |
           sed -i -E \
-            "s/^const defaultVersion = '[^']+'$/const defaultVersion = '$VERSION'/" \
+            "s/^export const defaultVersion = '[^']+'$/export const defaultVersion = '$VERSION'/" \
             src/main.ts
 
       # Only pin the checksums of assets built by the coursier/coursier CI from the release tag.
