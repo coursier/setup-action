@@ -272,7 +272,8 @@ function readConfig(): Config {
   const nativeLauncher =
     requiredLauncher || preferredLauncher || (useContainerImage ? 'container' : '')
 
-  const extraJvmArgs = parseExtraJvmArgs(core.getInput('extraJvmArgs'))
+  // Keep the trailing newline of YAML block scalars (see parseExtraJvmArgs)
+  const extraJvmArgs = parseExtraJvmArgs(core.getInput('extraJvmArgs', { trimWhitespace: false }))
 
   const disableDefaultRepos = core.getBooleanInput('disableDefaultRepos')
 
@@ -519,25 +520,33 @@ const propertyArgRegex = /^-D[a-zA-Z][\w]*(\.[a-zA-Z][\w]*)*(=.*)?$/
 const memoryArgRegex = /^-X(mx|ms|ss)\d+[kmgtKMGT]?$/
 const advancedArgRegex = /^-XX:([+-][a-zA-Z]\w*|[a-zA-Z]\w*=\S*)$/
 
+function isValidJvmArg(arg: string): boolean {
+  return [propertyArgRegex, memoryArgRegex, advancedArgRegex].some(regex => regex.test(arg))
+}
+
 // Parses the extraJvmArgs input into -J-prefixed args, only accepting -D system properties,
 // -Xmx / -Xms / -Xss and -XX: options. Multi-line input has one arg per line (so that property
-// values can contain spaces), otherwise args are separated by whitespace.
+// values can contain spaces), otherwise args are separated by whitespace. A single line ending
+// with a newline, as given by a YAML block scalar (extraJvmArgs: |), is split on whitespace
+// too, unless that gives invalid args: it's then a single arg, whose value has spaces.
 export function parseExtraJvmArgs(
   input: string,
   warn: (message: string) => void = core.warning,
 ): string[] {
-  const trimmed = input.trim()
-  if (!trimmed) return []
-  const multiLine = trimmed.includes('\n')
-  const rawArgs = multiLine
-    ? trimmed
-        .split('\n')
-        .map(line => line.trim())
-        .filter(Boolean)
-    : trimmed.split(/\s+/)
+  const lines = input
+    .split('\n')
+    .map(line => line.trim())
+    .filter(Boolean)
+  if (!lines.length) return []
+  let multiLine = lines.length > 1
+  let rawArgs = multiLine ? lines : lines[0].split(/\s+/)
+  if (!multiLine && input.includes('\n') && !rawArgs.every(raw => isValidJvmArg(stripJ(raw)))) {
+    multiLine = true
+    rawArgs = lines
+  }
   return rawArgs.map(raw => {
-    const arg = raw.startsWith('-J') ? raw.slice(2) : raw
-    if (![propertyArgRegex, memoryArgRegex, advancedArgRegex].some(regex => regex.test(arg))) {
+    const arg = stripJ(raw)
+    if (!isValidJvmArg(arg)) {
       throw new Error(
         `Invalid JVM argument: ${raw}. Expected -D<key>[=<value>], -Xmx<size>, -Xms<size>, -Xss<size> ` +
           'or -XX:<option>, optionally prefixed with -J (e.g. -Dhttps.proxyHost=proxy.example.com or -Xmx2g)',
@@ -551,6 +560,10 @@ export function parseExtraJvmArgs(
     }
     return `-J${arg}`
   })
+}
+
+function stripJ(raw: string): string {
+  return raw.startsWith('-J') ? raw.slice(2) : raw
 }
 
 // Quotes an arg for JAVA_TOOL_OPTIONS, which splits on whitespace but honors '…' and "…"
