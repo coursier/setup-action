@@ -1,5 +1,8 @@
 import { describe, it } from 'node:test'
 import * as assert from 'node:assert/strict'
+import * as childProcess from 'node:child_process'
+import * as fs from 'node:fs'
+import * as os from 'node:os'
 import * as path from 'node:path'
 
 import {
@@ -19,7 +22,9 @@ import {
   parseVersionInput,
   quoteJavaToolOption,
   useVirtusLabRepo,
+  unixJarWrapper,
   validateLauncher,
+  windowsJarWrapper,
 } from './main'
 import pinnedChecksums from './checksums.json'
 
@@ -633,5 +638,47 @@ describe('checkExistingJavaHome', () => {
   it('ignores JAVA_HOME when the jvm input is set, without checking it', () => {
     const exists = (): boolean => assert.fail('should not check files')
     assert.deepEqual(checkExistingJavaHome('21', javaHome, 'linux', exists), { keep: false })
+  })
+})
+
+describe('unixJarWrapper', () => {
+  // Runs the wrapper with a fake java printing its args
+  it('passes -J-… args to java', { skip: process.platform === 'win32' }, () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cs-wrapper-test-'))
+    try {
+      fs.mkdirSync(path.join(dir, 'bin'))
+      fs.writeFileSync(path.join(dir, 'bin', 'java'), '#!/bin/sh\nprintf "[%s]\\n" "$@"\n', {
+        mode: 0o755,
+      })
+      fs.writeFileSync(path.join(dir, 'cs'), unixJarWrapper('coursier.jar'), { mode: 0o755 })
+      const output = childProcess.execFileSync(
+        path.join(dir, 'cs'),
+        ['-J-Dfoo=a b', 'install', 'x y', '-J-Xmx1g', '*', '-Jfoo', ''],
+        { env: { ...process.env, JAVA_HOME: dir }, encoding: 'utf8' },
+      )
+      assert.deepEqual(output.split('\n'), [
+        '[-Dfoo=a b]',
+        '[-Xmx1g]',
+        '[-jar]',
+        `[${path.join(dir, 'coursier.jar')}]`,
+        '[install]',
+        '[x y]',
+        '[*]',
+        '[-Jfoo]',
+        '[]',
+        '',
+      ])
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('windowsJarWrapper', () => {
+  it('uses CRLF line endings', () => {
+    const wrapper = windowsJarWrapper('coursier.jar')
+    assert.match(wrapper, /^@echo off\r\n/)
+    assert.equal(wrapper.replace(/\r\n/g, '').includes('\n'), false)
+    assert.match(wrapper, /"%JAVA%" -jar "%~dp0coursier\.jar" %\*\r\n$/)
   })
 })
