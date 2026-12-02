@@ -194,7 +194,7 @@ Use `launcher` to pick another one:
 | `thin` or `jvm` | Thin JVM launcher. Requires Java to be installed beforehand. |
 | `assembly` | Assembly (fat JAR) launcher. Requires Java to be installed beforehand. |
 
-The action fails if the requested launcher isn't available for the Coursier version and platform. Not all flavors are published for every platform, so use `preferredLauncher` instead when you want a flavor where it exists and the default launcher elsewhere. If the download of the flavored launcher returns a 4xx HTTP error, the action logs a warning and installs the default launcher instead. `preferredLauncher` only accepts native launcher flavors, and can't be set together with `launcher`.
+The action fails if the requested launcher isn't available for the Coursier version and platform. Not all flavors are published for every platform, so use `preferredLauncher` instead when you want a flavor where it exists and the default launcher elsewhere. If the flavored launcher isn't found (HTTP 404 or 410), the action logs a warning and installs the default launcher instead (from the tool cache, if it's already there). Other download errors, such as rate limiting or proxy authentication errors, make the action fail. `preferredLauncher` only accepts native launcher flavors, and can't be set together with `launcher`.
 
 ```yml
 steps:
