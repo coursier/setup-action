@@ -539,7 +539,7 @@ describe('coursierDownloadUrl', () => {
   })
 
   it('rejects unknown platforms and architectures', () => {
-    assert.throws(() => coursierDownloadUrl('2.1.26', 'freebsd', 'x64', ''), /Unknown/)
+    assert.throws(() => coursierDownloadUrl('2.1.26', 'freebsd', 'x64', ''), /Unsupported platform/)
     assert.throws(() => coursierDownloadUrl('2.1.26', 'linux', 'ia32', ''), /ia32/)
   })
 })
