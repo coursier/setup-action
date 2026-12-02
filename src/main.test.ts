@@ -8,6 +8,7 @@ import {
   compareCoursierVersions,
   coursierDownloadUrl,
   defaultVersion,
+  envWithJavaToolOptions,
   getCoursierArchitecture,
   getReleaseTag,
   parseCustomRepositories,
@@ -293,6 +294,31 @@ describe('quoteJavaToolOption', () => {
   it('single-quotes double quotes', () => {
     assert.equal(quoteJavaToolOption('-Dfoo=a"b c'), `"-Dfoo=a"'"'"b c"`)
     assert.equal(quoteJavaToolOption('-Dfoo="x"'), `"-Dfoo="'"'"x"'"'""`)
+  })
+})
+
+describe('envWithJavaToolOptions', () => {
+  it('sets JAVA_TOOL_OPTIONS', () => {
+    assert.deepEqual(envWithJavaToolOptions({ A: 'a', B: undefined }, '-Dx=1', 'linux'), {
+      A: 'a',
+      JAVA_TOOL_OPTIONS: '-Dx=1',
+    })
+  })
+
+  it('appends to an existing JAVA_TOOL_OPTIONS', () => {
+    assert.deepEqual(envWithJavaToolOptions({ JAVA_TOOL_OPTIONS: '-Dy=2' }, '-Dx=1', 'linux'), {
+      JAVA_TOOL_OPTIONS: '-Dy=2 -Dx=1',
+    })
+  })
+
+  it('merges other spellings of the name on Windows only', () => {
+    assert.deepEqual(envWithJavaToolOptions({ Java_Tool_Options: '-Dy=2' }, '-Dx=1', 'win32'), {
+      JAVA_TOOL_OPTIONS: '-Dy=2 -Dx=1',
+    })
+    assert.deepEqual(envWithJavaToolOptions({ Java_Tool_Options: '-Dy=2' }, '-Dx=1', 'linux'), {
+      Java_Tool_Options: '-Dy=2',
+      JAVA_TOOL_OPTIONS: '-Dx=1',
+    })
   })
 })
 
