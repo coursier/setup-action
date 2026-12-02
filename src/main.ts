@@ -753,14 +753,20 @@ export async function run(): Promise<void> {
         core.info(`skipping, JVM is already installed in ${existingJavaHome.javaHome}`)
         core.setOutput('java-home', existingJavaHome.javaHome)
       } else {
-        await cs(config, coursier, 'java', [...jvmArg, ...jvmIndexArg, '-version'], true)
-        const csJavaHome = await cs(
-          config,
-          coursier,
-          'java-home',
-          [...jvmArg, ...jvmIndexArg],
-          true,
+        // Install the JVM with cs java-home, then run its java ourselves, rather than with
+        // cs java -version: the java process would inherit the JAVA_TOOL_OPTIONS we may pass to
+        // cs (Windows ARM64), whose JVM options may not suit that JVM.
+        const javaArgs = [...jvmArg, ...jvmIndexArg]
+        const csJavaHome = await cs(config, coursier, 'java-home', javaArgs, true)
+        if (!csJavaHome || !path.isAbsolute(csJavaHome)) {
+          throw new Error(`Unexpected output of cs java-home: "${csJavaHome}"`)
+        }
+        const java = path.join(
+          csJavaHome,
+          'bin',
+          process.platform === 'win32' ? 'java.exe' : 'java',
         )
+        await cli.exec(java, ['-version'])
         core.exportVariable('JAVA_HOME', csJavaHome)
         core.addPath(path.join(csJavaHome, 'bin'))
         core.setOutput('java-home', csJavaHome)
