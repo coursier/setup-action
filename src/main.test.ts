@@ -12,6 +12,7 @@ import {
   envWithJavaToolOptions,
   getCoursierArchitecture,
   getReleaseTag,
+  isMissingAssetStatus,
   parseCustomRepositories,
   parseExtraJvmArgs,
   parseMirrors,
@@ -311,6 +312,16 @@ describe('quoteJavaToolOption', () => {
   it('single-quotes double quotes', () => {
     assert.equal(quoteJavaToolOption('-Dfoo=a"b c'), `"-Dfoo=a"'"'"b c"`)
     assert.equal(quoteJavaToolOption('-Dfoo="x"'), `"-Dfoo="'"'"x"'"'""`)
+  })
+})
+
+describe('isMissingAssetStatus', () => {
+  it('only accepts not found statuses', () => {
+    assert.equal(isMissingAssetStatus(404), true)
+    assert.equal(isMissingAssetStatus(410), true)
+    for (const status of [undefined, 401, 403, 407, 408, 429, 500, 503]) {
+      assert.equal(isMissingAssetStatus(status), false, String(status))
+    }
   })
 })
 

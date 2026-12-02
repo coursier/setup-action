@@ -50,7 +50,7 @@ inputs:
     required: false
     default: ''
   preferredLauncher:
-    description: 'Preferred native Coursier launcher flavor (for example, "container", "compat", or "static"). Falls back to the default launcher when the flavored launcher returns a 4xx HTTP response. JVM launcher values are not accepted.'
+    description: 'Preferred native Coursier launcher flavor (for example, "container", "compat", or "static"). Falls back to the default launcher when the flavored launcher is not found (HTTP 404 or 410); other download errors, such as rate limiting, make the action fail. JVM launcher values are not accepted.'
     required: false
     default: ''
 outputs:

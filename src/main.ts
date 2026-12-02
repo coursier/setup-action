@@ -433,42 +433,45 @@ async function downloadCoursier(
   return { path: csBinary, isDir: false }
 }
 
-async function installNativeCoursier(config: Config): Promise<void> {
-  const requestedLauncher = config.nativeLauncher
-  const toolName = requestedLauncher ? `cs-launcher-${requestedLauncher}` : 'cs'
+// Whether the HTTP status of a failed download means that the release asset doesn't exist.
+// Other errors, such as rate limiting (429), timeouts (408) or proxy authentication (407),
+// don't tell whether a launcher flavor exists.
+export function isMissingAssetStatus(status: number | undefined): boolean {
+  return status === 404 || status === 410
+}
 
+// Installs a native launcher flavor ('' for the default one) in the tool cache, unless it's
+// already there, and returns its directory there
+async function cacheNativeLauncher(config: Config, launcher: string): Promise<string> {
+  const toolName = launcher ? `cs-launcher-${launcher}` : 'cs'
   const previous = tc.find(toolName, config.csVersion)
-  if (previous) {
-    core.addPath(previous)
-    return
-  }
+  if (previous) return previous
 
-  let downloadedLauncher = requestedLauncher
-  let downloaded: { path: string; isDir: boolean }
+  const downloaded = await downloadCoursier(config, launcher)
+  const binaryName = process.platform === 'win32' ? 'cs.exe' : 'cs'
+  return downloaded.isDir
+    ? await tc.cacheDir(downloaded.path, toolName, config.csVersion)
+    : await tc.cacheFile(downloaded.path, binaryName, toolName, config.csVersion)
+}
+
+async function installNativeCoursier(config: Config): Promise<void> {
+  let csCached: string
   try {
-    downloaded = await downloadCoursier(config, requestedLauncher)
+    csCached = await cacheNativeLauncher(config, config.nativeLauncher)
   } catch (error: unknown) {
     if (
       config.preferredLauncher &&
       error instanceof tc.HTTPError &&
-      error.httpStatusCode !== undefined &&
-      error.httpStatusCode >= 400 &&
-      error.httpStatusCode < 500
+      isMissingAssetStatus(error.httpStatusCode)
     ) {
       core.warning(
         `Preferred Coursier launcher "${config.preferredLauncher}" is not available (HTTP ${error.httpStatusCode}); falling back to the default launcher`,
       )
-      downloadedLauncher = ''
-      downloaded = await downloadCoursier(config, '')
+      csCached = await cacheNativeLauncher(config, '')
     } else {
       throw error
     }
   }
-  const binaryName = process.platform === 'win32' ? 'cs.exe' : 'cs'
-  const downloadedToolName = downloadedLauncher ? `cs-launcher-${downloadedLauncher}` : 'cs'
-  const csCached = downloaded.isDir
-    ? await tc.cacheDir(downloaded.path, downloadedToolName, config.csVersion)
-    : await tc.cacheFile(downloaded.path, binaryName, downloadedToolName, config.csVersion)
   core.addPath(csCached)
 }
 
