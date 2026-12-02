@@ -473,6 +473,12 @@ describe('checkChecksumRequirement', () => {
     assert.throws(() => checkChecksumRequirement('nightly', true, checksums), /nightly/)
   })
 
+  it('ignores the properties inherited from Object.prototype', () => {
+    assert.throws(() => checkChecksumRequirement('toString', true, checksums), /toString/)
+    assert.throws(() => checkChecksumRequirement('constructor', true, checksums), /constructor/)
+    assert.throws(() => checkChecksumRequirement('__proto__', true, checksums), /__proto__/)
+  })
+
   it('accepts the versions of the actual checksum table when required', () => {
     for (const version of Object.keys(pinnedChecksums)) {
       assert.doesNotThrow(() => checkChecksumRequirement(version, true))

@@ -113,7 +113,7 @@ export function checkChecksumRequirement(
   required: boolean,
   checksums: { [version: string]: unknown } = pinnedChecksums,
 ): void {
-  if (required && !checksums[version]) {
+  if (required && !Object.hasOwn(checksums, version)) {
     const pinned = Object.keys(checksums).join(', ')
     throw new Error(
       `requireChecksum is enabled, but there are no pinned checksums for Coursier ${version} (pinned versions: ${pinned}). Use one of those versions, or leave version empty to use the default one.`,
@@ -125,12 +125,14 @@ async function downloadVerified(url: string, csVersion: string): Promise<string>
   console.log(`Downloading ${url}`)
   const filePath = await tc.downloadTool(url)
   const asset = url.slice(url.lastIndexOf('/') + 1)
-  const versionChecksums = pinnedChecksums[csVersion]
+  const versionChecksums = Object.hasOwn(pinnedChecksums, csVersion)
+    ? pinnedChecksums[csVersion]
+    : undefined
   if (!versionChecksums) {
     core.info(`No pinned checksums for Coursier ${csVersion}, not verifying ${asset}`)
     return filePath
   }
-  const expected = versionChecksums[asset]
+  const expected = Object.hasOwn(versionChecksums, asset) ? versionChecksums[asset] : undefined
   const actual = await sha256(filePath)
   if (actual !== expected) {
     fs.rmSync(filePath, { force: true })
