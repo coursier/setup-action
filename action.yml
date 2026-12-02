@@ -34,7 +34,7 @@ inputs:
     required: false
     default: ''
   extraJvmArgs:
-    description: 'JVM arguments passed to every cs invocation: -D<key>[=<value>] properties, -Xmx / -Xms / -Xss memory settings and -XX: options, optionally prefixed with -J (e.g. -Xmx2g -Dhttps.proxyHost=proxy.example.com). Space-separated, or one argument per line, allowing spaces in values, when the input spans several lines. Native launchers only get -D properties.'
+    description: 'JVM arguments passed to every cs invocation: -D<key>[=<value>] properties, -Xmx / -Xms / -Xss memory settings and -XX: options, optionally prefixed with -J (e.g. -Xmx2g -Dhttps.proxyHost=proxy.example.com). Space-separated, or one argument per line, allowing spaces in values, when the input spans several lines (a single line ending with a newline, as with extraJvmArgs: |, is one argument when splitting it on spaces would give invalid arguments). Native launchers only get -D properties.'
     required: false
     default: ''
   requireChecksum:
