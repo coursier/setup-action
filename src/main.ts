@@ -225,14 +225,43 @@ function launcherInput(name: 'launcher' | 'preferredLauncher'): string {
   return validateLauncher(name, core.getInput(name))
 }
 
+// The Coursier launcher to install
+export type Launcher =
+  | { kind: 'jvm'; type: 'thin' | 'assembly' }
+  // flavor is '' for the default launcher (on Windows ARM64, the jpackage distribution
+  // cs-aarch64-pc-win32-jvm.zip, see downloadCoursier). With fallbackToDefault (from
+  // preferredLauncher), the default launcher is installed if that flavor doesn't exist.
+  | { kind: 'native'; flavor: string; fallbackToDefault: boolean }
+
+// Decides which launcher to install from the (validated) launcher inputs
+export function parseLauncher(
+  launcher: string,
+  preferredLauncher: string,
+  useContainerImage: boolean,
+): Launcher {
+  const jvmLaunchers = ['thin', 'jvm', 'assembly']
+  if (jvmLaunchers.includes(preferredLauncher)) {
+    throw new Error(
+      `preferredLauncher only accepts native launcher flavors; use launcher for the JVM launcher "${preferredLauncher}"`,
+    )
+  }
+  if (launcher && preferredLauncher) {
+    throw new Error('launcher and preferredLauncher cannot both be set')
+  }
+  if (jvmLaunchers.includes(launcher)) {
+    return { kind: 'jvm', type: launcher === 'assembly' ? 'assembly' : 'thin' }
+  }
+  if (launcher) return { kind: 'native', flavor: launcher, fallbackToDefault: false }
+  if (preferredLauncher)
+    return { kind: 'native', flavor: preferredLauncher, fallbackToDefault: true }
+  // Keep the old flag working, but let either of the new inputs take precedence
+  return { kind: 'native', flavor: useContainerImage ? 'container' : '', fallbackToDefault: false }
+}
+
 interface Config {
   csVersion: string
   releaseTag: string
-  // Set when launcher is one of the JVM launchers (thin / jvm / assembly)
-  jvmLauncherType: 'thin' | 'assembly' | undefined
-  // Native launcher flavor to download ('' for the default one)
-  nativeLauncher: string
-  preferredLauncher: string
+  launcher: Launcher
   extraJvmArgs: string[]
   disableDefaultRepos: boolean
   customRepositories: string[]
@@ -250,16 +279,8 @@ function readConfig(): Config {
 
   const requiredLauncher = launcherInput('launcher')
   const preferredLauncher = launcherInput('preferredLauncher')
-  const jvmLaunchers = ['thin', 'jvm', 'assembly']
-  if (jvmLaunchers.includes(preferredLauncher)) {
-    throw new Error(
-      `preferredLauncher only accepts native launcher flavors; use launcher for the JVM launcher "${preferredLauncher}"`,
-    )
-  }
-  if (requiredLauncher && preferredLauncher) {
-    throw new Error('launcher and preferredLauncher cannot both be set')
-  }
   const useContainerImage = core.getBooleanInput('useContainerImage')
+  const launcher = parseLauncher(requiredLauncher, preferredLauncher, useContainerImage)
   if (useContainerImage) {
     core.warning(
       requiredLauncher || preferredLauncher
@@ -267,15 +288,6 @@ function readConfig(): Config {
         : 'useContainerImage is deprecated; use launcher: container instead',
     )
   }
-  const jvmLauncherType: 'thin' | 'assembly' | undefined = jvmLaunchers.includes(requiredLauncher)
-    ? requiredLauncher === 'assembly'
-      ? 'assembly'
-      : 'thin'
-    : undefined
-  // Keep the old flag working, but let either of the new inputs take precedence.
-  // Empty launcher on Windows ARM64 downloads cs-aarch64-pc-win32-jvm.zip (see downloadCoursier).
-  const nativeLauncher =
-    requiredLauncher || preferredLauncher || (useContainerImage ? 'container' : '')
 
   // Keep the trailing newline of YAML block scalars (see parseExtraJvmArgs)
   const extraJvmArgs = parseExtraJvmArgs(core.getInput('extraJvmArgs', { trimWhitespace: false }))
@@ -293,9 +305,7 @@ function readConfig(): Config {
   return {
     csVersion,
     releaseTag,
-    jvmLauncherType,
-    nativeLauncher,
-    preferredLauncher,
+    launcher,
     extraJvmArgs,
     disableDefaultRepos,
     customRepositories,
@@ -504,19 +514,22 @@ async function cacheNativeLauncher(config: Config, launcher: string): Promise<st
   })
 }
 
-// Installs the native launcher, and returns the directory it was installed to
-async function installNativeCoursier(config: Config): Promise<string> {
+// Installs a native launcher, and returns the directory it was installed to
+async function installNativeCoursier(
+  config: Config,
+  launcher: { flavor: string; fallbackToDefault: boolean },
+): Promise<string> {
   let csCached: string
   try {
-    csCached = await cacheNativeLauncher(config, config.nativeLauncher)
+    csCached = await cacheNativeLauncher(config, launcher.flavor)
   } catch (error: unknown) {
     if (
-      config.preferredLauncher &&
+      launcher.fallbackToDefault &&
       error instanceof tc.HTTPError &&
       isMissingAssetStatus(error.httpStatusCode)
     ) {
       core.warning(
-        `Preferred Coursier launcher "${config.preferredLauncher}" is not available (HTTP ${error.httpStatusCode}); falling back to the default launcher`,
+        `Preferred Coursier launcher "${launcher.flavor}" is not available (HTTP ${error.httpStatusCode}); falling back to the default launcher`,
       )
       csCached = await cacheNativeLauncher(config, '')
     } else {
@@ -648,10 +661,10 @@ interface Coursier {
 }
 
 async function installCoursier(config: Config): Promise<Coursier> {
-  const { jvmLauncherType } = config
-  if (jvmLauncherType) {
-    const jvmLauncherPath = await installJvmCoursier(config, jvmLauncherType)
-    if (jvmLauncherType === 'assembly') {
+  const { launcher } = config
+  if (launcher.kind === 'jvm') {
+    const jvmLauncherPath = await installJvmCoursier(config, launcher.type)
+    if (launcher.type === 'assembly') {
       return {
         jar: path.join(jvmLauncherPath, 'coursier.jar'),
         usesJavaToolOptions: false,
@@ -666,7 +679,7 @@ async function installCoursier(config: Config): Promise<Coursier> {
     }
   }
 
-  const csCached = await installNativeCoursier(config)
+  const csCached = await installNativeCoursier(config, launcher)
   // The jpackage distribution (the default launcher on Windows ARM64) bundles its Java runtime
   // under runtime/, unlike GraalVM native launchers
   const usesJavaToolOptions =
