@@ -382,8 +382,8 @@ describe('parseMirrors', () => {
 })
 
 describe('coursierDownloadUrl', () => {
-  const coursierBase = 'https://github.com/coursier/coursier//releases/download'
-  const virtusLabBase = 'https://github.com/VirtusLab/coursier-m1//releases/download'
+  const coursierBase = 'https://github.com/coursier/coursier/releases/download'
+  const virtusLabBase = 'https://github.com/VirtusLab/coursier-m1/releases/download'
 
   it('builds Linux URLs', () => {
     assert.equal(
