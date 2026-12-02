@@ -16,6 +16,7 @@ import {
   getCoursierArchitecture,
   getReleaseTag,
   isMissingAssetStatus,
+  mirrorsFileContent,
   parseCustomRepositories,
   parseExtraJvmArgs,
   parseMirrors,
@@ -493,6 +494,13 @@ describe('parseMirrors', () => {
     assert.deepEqual(parseMirrors('# only a comment\n'), [])
   })
 
+  it('escapes backslashes', () => {
+    assert.deepEqual(parseMirrors('https://a=file:///C:\\mirror'), [
+      'setupActionMirror0.from=https://a',
+      'setupActionMirror0.to=file:///C:\\\\mirror',
+    ])
+  })
+
   it('rejects entries without =', () => {
     assert.throws(() => parseMirrors('a=b\nfoo'), /Invalid mirror entry \(expected from=to\): foo/)
   })
@@ -500,6 +508,24 @@ describe('parseMirrors', () => {
   it('rejects entries with an empty side', () => {
     assert.throws(() => parseMirrors('=b'), /Invalid mirror entry \(empty side\): =b/)
     assert.throws(() => parseMirrors('a = '), /Invalid mirror entry \(empty side\): a =/)
+  })
+})
+
+describe('mirrorsFileContent', () => {
+  const lines = ['m.from=a', 'm.to=b']
+
+  it('writes the lines', () => {
+    assert.equal(mirrorsFileContent(undefined, lines), 'm.from=a\nm.to=b\n')
+    assert.equal(mirrorsFileContent('', lines), 'm.from=a\nm.to=b\n')
+  })
+
+  it('separates the content of the user file with a blank line', () => {
+    assert.equal(
+      mirrorsFileContent('u.from=c\nu.to=d\n', lines),
+      'u.from=c\nu.to=d\n\nm.from=a\nm.to=b\n',
+    )
+    assert.equal(mirrorsFileContent('u.to=d', lines), 'u.to=d\n\nm.from=a\nm.to=b\n')
+    assert.equal(mirrorsFileContent('u.to=d\\', lines), 'u.to=d\\\n\nm.from=a\nm.to=b\n')
   })
 })
 

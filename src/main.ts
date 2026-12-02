@@ -740,47 +740,83 @@ export function parseMirrors(mirrorsInput: string): string[] {
       throw new Error(`Invalid mirror entry (empty side): ${entry}`)
     }
     const prefix = `setupActionMirror${idx}`
-    lines.push(`${prefix}.from=${from}`)
-    lines.push(`${prefix}.to=${to}`)
+    // backslashes are escape characters in .properties files
+    lines.push(`${prefix}.from=${from.replaceAll('\\', '\\\\')}`)
+    lines.push(`${prefix}.to=${to.replaceAll('\\', '\\\\')}`)
   })
   return lines
 }
 
-function writeMirrorsFile(): void {
-  const mirrorsInput = core.getInput('mirrors')
-  if (!mirrorsInput.trim()) return
+// Content of the mirror file of the action: the content of the user's COURSIER_EXTRA_MIRRORS
+// file, if any, then the lines of the mirrors input
+export function mirrorsFileContent(userContent: string | undefined, lines: string[]): string {
+  // The blank line ends the last line of the user's file, even if it ends with a backslash
+  // (which would make our first line a continuation of it)
+  const prefix = userContent ? userContent.replace(/\r?\n?$/, '\n\n') : ''
+  return prefix + lines.join('\n') + '\n'
+}
 
-  const lines = parseMirrors(mirrorsInput)
+function isSamePath(a: string, b: string): boolean {
+  const caseInsensitive = process.platform === 'win32' || process.platform === 'darwin'
+  const normalize = (p: string): string => {
+    const resolved = path.resolve(p)
+    return caseInsensitive ? resolved.toLowerCase() : resolved
+  }
+  return normalize(a) === normalize(b)
+}
+
+// Internal variables, keeping track of the mirror file of the action and of the original
+// COURSIER_EXTRA_MIRRORS of the user across runs of the action in a job
+const actionMirrorsFileVar = 'COURSIER_SETUP_ACTION_MIRRORS_FILE'
+const userMirrorsFileVar = 'COURSIER_SETUP_ACTION_USER_EXTRA_MIRRORS'
+
+function writeMirrorsFile(): void {
+  const lines = parseMirrors(core.getInput('mirrors'))
+  if (!lines.length) return
   const entryCount = lines.length / 2
 
   // Write to a file we own rather than to the user's coursier config directory (whose
   // location is platform-specific, and which may already have a mirror.properties),
   // and point coursier at it via COURSIER_EXTRA_MIRRORS, read on top of the default files.
-  const mirrorDir = path.join(process.env.RUNNER_TEMP || os.tmpdir(), 'coursier-setup-action')
+  const runnerTemp = process.env.RUNNER_TEMP
+  const mirrorDir = runnerTemp
+    ? path.join(runnerTemp, 'coursier-setup-action')
+    : fs.mkdtempSync(path.join(os.tmpdir(), 'coursier-setup-action-'))
   fs.mkdirSync(mirrorDir, { recursive: true })
   const mirrorFile = path.join(mirrorDir, 'mirror.properties')
 
   // COURSIER_EXTRA_MIRRORS only accepts a single file, so if the user already set it,
-  // keep their mirrors by copying their file's content into ours.
-  const existing = process.env.COURSIER_EXTRA_MIRRORS
-  let content = ''
-  if (existing && path.resolve(existing) !== mirrorFile) {
+  // keep their mirrors by copying their file's content into ours. If it's the file of a
+  // previous run of the action, use the user's file that run used, if any, so that the
+  // mirrors of that run are replaced, and the user's ones kept.
+  const existing = process.env.COURSIER_EXTRA_MIRRORS || undefined
+  const previousActionFile = process.env[actionMirrorsFileVar]
+  const isActionFile =
+    existing !== undefined &&
+    (isSamePath(existing, mirrorFile) ||
+      (!!previousActionFile && isSamePath(existing, previousActionFile)))
+  const userFile = isActionFile ? process.env[userMirrorsFileVar] || undefined : existing
+  let userContent: string | undefined
+  if (userFile) {
     try {
-      content = fs.readFileSync(existing, 'utf8').replace(/\n?$/, '\n')
-      core.info(`Including mirrors from existing COURSIER_EXTRA_MIRRORS file ${existing}`)
+      userContent = fs.readFileSync(userFile, 'utf8')
+      core.info(`Including mirrors from existing COURSIER_EXTRA_MIRRORS file ${userFile}`)
     } catch (error: unknown) {
       const msg = error instanceof Error ? error.message : String(error)
       core.warning(
-        `Could not read existing COURSIER_EXTRA_MIRRORS file ${existing}, its mirrors will be ignored: ${msg}`,
+        `Could not read existing COURSIER_EXTRA_MIRRORS file ${userFile}, its mirrors will be ignored: ${msg}`,
       )
     }
   }
-  content += lines.join('\n') + '\n'
 
-  fs.writeFileSync(mirrorFile, content)
+  // Mirror URLs may contain credentials
+  fs.writeFileSync(mirrorFile, mirrorsFileContent(userContent, lines), { mode: 0o600 })
+  fs.chmodSync(mirrorFile, 0o600)
   // also updates process.env, so that our own cs invocations see it
   core.exportVariable('COURSIER_EXTRA_MIRRORS', mirrorFile)
-  console.log(
+  core.exportVariable(actionMirrorsFileVar, mirrorFile)
+  core.exportVariable(userMirrorsFileVar, userFile ?? '')
+  core.info(
     `Wrote ${entryCount} mirror entr${entryCount === 1 ? 'y' : 'ies'} to ${mirrorFile} (exported as COURSIER_EXTRA_MIRRORS)`,
   )
 }
