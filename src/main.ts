@@ -189,12 +189,13 @@ async function downloadVerified(url: string, csVersion: string): Promise<string>
   return filePath
 }
 
+// Validates a launcher input, and lower-cases it, as are the names of all Coursier launchers
 export function validateLauncher(name: 'launcher' | 'preferredLauncher', input: string): string {
   const value = input.trim()
   if (value && !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(value)) {
     throw new Error(`Invalid ${name} value: ${value}`)
   }
-  return value
+  return value.toLowerCase()
 }
 
 function launcherInput(name: 'launcher' | 'preferredLauncher'): string {
@@ -221,10 +222,8 @@ function readConfig(): Config {
 
   const requiredLauncher = launcherInput('launcher')
   const preferredLauncher = launcherInput('preferredLauncher')
-  const normalizedLauncher = requiredLauncher.toLowerCase()
-  const normalizedPreferredLauncher = preferredLauncher.toLowerCase()
   const jvmLaunchers = ['thin', 'jvm', 'assembly']
-  if (jvmLaunchers.includes(normalizedPreferredLauncher)) {
+  if (jvmLaunchers.includes(preferredLauncher)) {
     throw new Error(
       `preferredLauncher only accepts native launcher flavors; use launcher for the JVM launcher "${preferredLauncher}"`,
     )
@@ -234,10 +233,14 @@ function readConfig(): Config {
   }
   const useContainerImage = core.getBooleanInput('useContainerImage')
   if (useContainerImage) {
-    core.warning('useContainerImage is deprecated; use launcher: container instead')
+    core.warning(
+      requiredLauncher || preferredLauncher
+        ? 'useContainerImage is deprecated, and ignored as launcher or preferredLauncher is set'
+        : 'useContainerImage is deprecated; use launcher: container instead',
+    )
   }
-  const jvmLauncherType: 'thin' | 'assembly' | undefined = jvmLaunchers.includes(normalizedLauncher)
-    ? normalizedLauncher === 'assembly'
+  const jvmLauncherType: 'thin' | 'assembly' | undefined = jvmLaunchers.includes(requiredLauncher)
+    ? requiredLauncher === 'assembly'
       ? 'assembly'
       : 'thin'
     : undefined
@@ -390,13 +393,22 @@ async function downloadCoursier(
   const destDir = await tc.extractZip(archive, downloaded)
   if (isWindowsArm64 && effectiveLauncher === 'jvm') {
     // jpackage layout: cs.exe plus app/ and runtime/ — keep the full tree.
+    if (!fs.existsSync(path.join(destDir, 'cs.exe'))) {
+      throw new Error(`cs.exe not found at the root of ${url}`)
+    }
     return { path: destDir, isDir: true }
   }
-  const exeName = `cs-${getCoursierArchitecture(process.arch)}-pc-win32.exe`
-  const exe = fs
-    .readdirSync(destDir, { recursive: true, encoding: 'utf8' })
-    .find(entry => path.basename(entry) === exeName)
-  if (!exe) throw new Error(`${exeName} not found in ${url}`)
+  // The launcher of a flavor may be named after it, or not
+  const baseName = `cs-${getCoursierArchitecture(process.arch)}-pc-win32`
+  const exeNames = [
+    ...(effectiveLauncher ? [`${baseName}-${effectiveLauncher}.exe`] : []),
+    `${baseName}.exe`,
+  ]
+  const entries = fs.readdirSync(destDir, { recursive: true, encoding: 'utf8' })
+  const exe = exeNames
+    .map(exeName => entries.find(entry => path.basename(entry) === exeName))
+    .find(entry => entry !== undefined)
+  if (!exe) throw new Error(`${exeNames.join(' or ')} not found in ${url}`)
   return { path: path.join(destDir, exe), isDir: false }
 }
 
