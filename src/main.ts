@@ -484,6 +484,28 @@ export function quoteJavaToolOption(arg: string): string {
     .join(`'"'`)
 }
 
+// Returns a copy of env, with options appended to JAVA_TOOL_OPTIONS. Environment variable names
+// are case-insensitive on Windows, unlike the keys of the copy: other spellings of the name are
+// merged into JAVA_TOOL_OPTIONS, rather than being passed alongside it.
+export function envWithJavaToolOptions(
+  env: { [key: string]: string | undefined },
+  options: string,
+  platform: string,
+): { [key: string]: string } {
+  const name = 'JAVA_TOOL_OPTIONS'
+  const isName = (key: string): boolean =>
+    platform === 'win32' ? key.toUpperCase() === name : key === name
+  const result: { [key: string]: string } = {}
+  const existing: string[] = []
+  for (const [key, value] of Object.entries(env)) {
+    if (value === undefined) continue
+    if (isName(key)) existing.push(value)
+    else result[key] = value
+  }
+  result[name] = [...existing, options].filter(Boolean).join(' ')
+  return result
+}
+
 // Splits the customRepositories input on '|' and newlines, dropping empty entries
 // (so that a trailing '|' or newline doesn't end up as an empty -r argument)
 export function parseCustomRepositories(input: string): string[] {
@@ -572,8 +594,7 @@ async function cs(config: Config, coursier: Coursier, ...args: string[]): Promis
 
   if (coursier.usesJavaToolOptions && extraJvmArgs.length) {
     const toolOptions = extraJvmArgs.map(arg => quoteJavaToolOption(arg.slice(2))).join(' ')
-    const env: { [key: string]: string } = { ...process.env } as { [key: string]: string }
-    env.JAVA_TOOL_OPTIONS = [process.env.JAVA_TOOL_OPTIONS, toolOptions].filter(Boolean).join(' ')
+    const env = envWithJavaToolOptions(process.env, toolOptions, process.platform)
     return execOutput('cs', csArgs, env)
   }
 
