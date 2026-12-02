@@ -16,6 +16,8 @@ jobs:
   test:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -86,7 +88,10 @@ jobs:
         apps: ${{ runner.os == 'Windows' && runner.arch == 'ARM64' && 'sbt ammonite bloop' || 'sbt sbtn ammonite bloop' }}
 
     # - uses: coursier/cache-action@v5
-    - run: echo cs-version=${{ steps.cs-setup.outputs.cs-version }}
+    - run: echo "cs-version=$CS_VERSION"
+      shell: bash
+      env:
+        CS_VERSION: ${{ steps.cs-setup.outputs.cs-version }}
     - run: echo $PATH
 
     # test Java
@@ -211,13 +216,15 @@ jobs:
         launcher: ${{ matrix.launcher }}
         apps: ''
 
-    - run: echo cs-version=${{ steps.cs-setup-jvm-launcher.outputs.cs-version }}
     - name: Verify default version output
       shell: bash
+      env:
+        CS_VERSION: ${{ steps.cs-setup-jvm-launcher.outputs.cs-version }}
       run: |
+        echo "cs-version=$CS_VERSION"
         expected="$(sed -n "s/^export const defaultVersion = '\(.*\)'$/\1/p" src/main.ts)"
         test -n "$expected"
-        test "${{ steps.cs-setup-jvm-launcher.outputs.cs-version }}" = "$expected"
+        test "$CS_VERSION" = "$expected"
     - run: cs --help
     - run: java -version
 
@@ -291,6 +298,8 @@ jobs:
   test-nightly:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -318,11 +327,13 @@ jobs:
           ammonite
           bloop
 
-    - run: echo cs-version=${{ steps.cs-setup-nightly.outputs.cs-version }}
     - name: Verify nightly version output
       shell: bash
+      env:
+        CS_VERSION: ${{ steps.cs-setup-nightly.outputs.cs-version }}
       run: |
-        version="${{ steps.cs-setup-nightly.outputs.cs-version }}"
+        version="$CS_VERSION"
+        echo "cs-version=$version"
         test "$version" != "nightly"
         [[ "$version" =~ ^[0-9]+\.[0-9]+ ]]
     - run: cs --help
@@ -602,6 +613,7 @@ jobs:
 
   test-custom-repositories:
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     permissions:
       contents: read
     strategy:
