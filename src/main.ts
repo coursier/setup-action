@@ -516,12 +516,18 @@ async function installNativeCoursier(config: Config): Promise<string> {
 
 // JVM options accepted in extraJvmArgs (after removing the optional -J prefix): system properties,
 // and memory / GC options. Anything else would be passed to cs as is or make no sense here.
-const propertyArgRegex = /^-D[a-zA-Z][\w]*(\.[a-zA-Z][\w]*)*(=.*)?$/
+// (property names may contain hyphens, as in -Dorg.slf4j.simpleLogger.log.my-lib)
+const propertyArgRegex = /^-D[a-zA-Z][\w-]*(\.[a-zA-Z0-9][\w-]*)*(=.*)?$/
 const memoryArgRegex = /^-X(mx|ms|ss)\d+[kmgtKMGT]?$/
-const advancedArgRegex = /^-XX:([+-][a-zA-Z]\w*|[a-zA-Z]\w*=\S*)$/
+const advancedArgRegex = /^-XX:([+-][a-zA-Z]\w*|[a-zA-Z]\w*=\S+)$/
+// -XX: options running commands, which the allowlist is meant to keep out, like -javaagent
+const commandArgRegex = /^-XX:On(OutOfMemory)?Error=/
 
 function isValidJvmArg(arg: string): boolean {
-  return [propertyArgRegex, memoryArgRegex, advancedArgRegex].some(regex => regex.test(arg))
+  return (
+    [propertyArgRegex, memoryArgRegex, advancedArgRegex].some(regex => regex.test(arg)) &&
+    !commandArgRegex.test(arg)
+  )
 }
 
 // Parses the extraJvmArgs input into -J-prefixed args, only accepting -D system properties,

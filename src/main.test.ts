@@ -241,6 +241,19 @@ describe('parseExtraJvmArgs', () => {
     )
   })
 
+  it('accepts property names with hyphens or segments starting with digits', () => {
+    assert.deepEqual(
+      parse('-Dscala-cli.foo=bar -Dorg.slf4j.simpleLogger.log.my-lib=debug -Da.1b'),
+      ['-J-Dscala-cli.foo=bar', '-J-Dorg.slf4j.simpleLogger.log.my-lib=debug', '-J-Da.1b'],
+    )
+  })
+
+  it('rejects -XX: options running commands, or with empty values', () => {
+    assert.throws(() => parse('-XX:OnError=sh'), /Invalid JVM argument/)
+    assert.throws(() => parse('-J-XX:OnOutOfMemoryError=kill'), /Invalid JVM argument/)
+    assert.throws(() => parse('-XX:Foo='), /Invalid JVM argument/)
+  })
+
   it('mixes properties and JVM options', () => {
     assert.deepEqual(parse('-Xmx2g -Dfoo=bar -XX:+UseSerialGC'), [
       '-J-Xmx2g',
