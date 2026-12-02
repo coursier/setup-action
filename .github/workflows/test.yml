@@ -215,7 +215,7 @@ jobs:
     - name: Verify default version output
       shell: bash
       run: |
-        expected="$(sed -n "s/^const defaultVersion = '\(.*\)'$/\1/p" src/main.ts)"
+        expected="$(sed -n "s/^export const defaultVersion = '\(.*\)'$/\1/p" src/main.ts)"
         test -n "$expected"
         test "${{ steps.cs-setup-jvm-launcher.outputs.cs-version }}" = "$expected"
     - run: cs --help
