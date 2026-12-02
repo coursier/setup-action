@@ -12,6 +12,7 @@ import {
   parseCustomRepositories,
   parseExtraJvmArgs,
   parseMirrors,
+  parseVersionInput,
   quoteJavaToolOption,
   splitMilestone,
   useVirtusLabRepo,
@@ -64,6 +65,38 @@ describe('getReleaseTag', () => {
 
   it('uses the nightly tag as is', () => {
     assert.equal(getReleaseTag('nightly'), 'nightly')
+  })
+})
+
+describe('parseVersionInput', () => {
+  it('accepts release versions and nightly', () => {
+    assert.equal(parseVersionInput(''), '')
+    assert.equal(parseVersionInput('  '), '')
+    assert.equal(parseVersionInput('nightly'), 'nightly')
+    assert.equal(parseVersionInput('2.1.27'), '2.1.27')
+    assert.equal(parseVersionInput(' 2.1.25-M3 '), '2.1.25-M3')
+    assert.equal(parseVersionInput('2.1.0-RC1'), '2.1.0-RC1')
+  })
+
+  it('drops a leading v', () => {
+    assert.equal(parseVersionInput('v2.1.27'), '2.1.27')
+    assert.equal(parseVersionInput('v2.1.25-M3'), '2.1.25-M3')
+  })
+
+  it('rejects other values', () => {
+    for (const value of [
+      'vv2.1.27',
+      'latest',
+      'Nightly',
+      '2',
+      '2.1.27/../../x',
+      '/../../../../../attacker/repo/releases/download/v1',
+      '2.1.27 2.1.26',
+      'toString',
+      '../2.1.27',
+    ]) {
+      assert.throws(() => parseVersionInput(value), /Invalid version value/, value)
+    }
   })
 })
 

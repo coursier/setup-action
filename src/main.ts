@@ -42,6 +42,25 @@ export function getReleaseTag(version: string): string {
   return version === 'nightly' ? 'nightly' : `v${version}`
 }
 
+// Coursier release versions, like "2.1.27" or "2.1.25-M3" (the same pattern as the
+// update-coursier workflow). Validating the version matters, as it ends up in download URLs
+// and tool cache paths.
+const versionRegex = /^[0-9]+(\.[0-9]+)+([.-][0-9A-Za-z.-]+)?$/
+
+// Validates the version input, returning the Coursier version to install ('' for the default
+// one). A leading "v", as in the release tags, is accepted and dropped.
+export function parseVersionInput(input: string): string {
+  const value = input.trim()
+  if (!value || value === 'nightly') return value
+  const version = /^v[0-9]/.test(value) ? value.slice(1) : value
+  if (!versionRegex.test(version)) {
+    throw new Error(
+      `Invalid version value: ${value}. Expected a Coursier version, such as ${defaultVersion}, or nightly`,
+    )
+  }
+  return version
+}
+
 export function useVirtusLabRepo(version: string, platform: string, arch: string): boolean {
   return (
     version !== 'nightly' &&
@@ -152,7 +171,7 @@ interface Config {
 }
 
 function readConfig(): Config {
-  const csVersion = core.getInput('version') || defaultVersion
+  const csVersion = parseVersionInput(core.getInput('version')) || defaultVersion
   const releaseTag = getReleaseTag(csVersion)
 
   const requiredLauncher = launcherInput('launcher')
