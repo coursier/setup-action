@@ -169,6 +169,11 @@ describe('validateLauncher', () => {
     assert.equal(validateLauncher('launcher', 'a1.b_c-d'), 'a1.b_c-d')
   })
 
+  it('lower-cases values', () => {
+    assert.equal(validateLauncher('launcher', 'Static'), 'static')
+    assert.equal(validateLauncher('preferredLauncher', 'CONTAINER'), 'container')
+  })
+
   it('rejects invalid values', () => {
     assert.throws(() => validateLauncher('launcher', '../x'), /Invalid launcher value: \.\.\/x/)
     assert.throws(() => validateLauncher('preferredLauncher', '-x'), /Invalid preferredLauncher/)
