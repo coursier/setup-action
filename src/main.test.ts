@@ -7,6 +7,7 @@ import {
   checkExistingJavaHome,
   compareCoursierVersions,
   coursierDownloadUrl,
+  defaultVersion,
   getCoursierArchitecture,
   getReleaseTag,
   parseCustomRepositories,
@@ -479,9 +480,27 @@ describe('checkChecksumRequirement', () => {
     assert.throws(() => checkChecksumRequirement('__proto__', true, checksums), /__proto__/)
   })
 
-  it('accepts the versions of the actual checksum table when required', () => {
-    for (const version of Object.keys(pinnedChecksums)) {
-      assert.doesNotThrow(() => checkChecksumRequirement(version, true))
+  it('accepts the default version when required', () => {
+    assert.doesNotThrow(() => checkChecksumRequirement(defaultVersion, true))
+  })
+
+  it('pins the default launchers of the default version', () => {
+    const checksums: { [version: string]: { [asset: string]: string } } = pinnedChecksums
+    assert.ok(Object.hasOwn(checksums, defaultVersion), `no checksums for ${defaultVersion}`)
+    const versionChecksums = checksums[defaultVersion]
+    const nativeAssets = [
+      ['linux', 'x64', ''],
+      ['linux', 'arm64', ''],
+      ['darwin', 'x64', ''],
+      ['darwin', 'arm64', ''],
+      ['win32', 'x64', ''],
+      ['win32', 'arm64', 'jvm'],
+    ].map(([platform, arch, launcher]) => {
+      const url = coursierDownloadUrl(defaultVersion, platform, arch, launcher)
+      return url.slice(url.lastIndexOf('/') + 1)
+    })
+    for (const asset of ['coursier', 'coursier.jar', ...nativeAssets]) {
+      assert.match(versionChecksums[asset] ?? '', /^[0-9a-f]{64}$/, `checksum of ${asset}`)
     }
   })
 })
