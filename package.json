@@ -37,8 +37,7 @@
   "dependencies": {
     "@actions/core": "^3.0.1",
     "@actions/exec": "^3.0.0",
-    "@actions/tool-cache": "^4.0.0",
-    "compare-versions": "^6.1.1"
+    "@actions/tool-cache": "^4.0.0"
   },
   "devDependencies": {
     "@stylistic/eslint-plugin": "^6.0.1",
