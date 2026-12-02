@@ -89,11 +89,12 @@ async function execOutput(
   args: string[],
   env?: { [key: string]: string },
 ): Promise<string> {
-  let output = ''
+  // Decode the output as a whole, as a multi-byte character can span two chunks
+  const chunks: Buffer[] = []
   const options: cli.ExecOptions = {
     listeners: {
       stdout: (data: Buffer) => {
-        output += data.toString()
+        chunks.push(data)
       },
     },
   }
@@ -101,7 +102,7 @@ async function execOutput(
     options.env = env
   }
   await cli.exec(cmd, args, options)
-  return output.trim()
+  return Buffer.concat(chunks).toString('utf8').trim()
 }
 
 async function sha256(filePath: string): Promise<string> {
