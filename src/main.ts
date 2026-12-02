@@ -293,6 +293,51 @@ function readConfig(): Config {
   }
 }
 
+// Wrapper scripts running a coursier JAR with the java of JAVA_HOME (or the one on the PATH)
+export function unixJarWrapper(jarName: string): string {
+  // Like the preamble of the thin launcher, pass the -J-… args to java
+  return `#!/bin/sh
+# Runs ${jarName}, passing -J-… args to java, like the other Coursier launchers
+if [ -n "$JAVA_HOME" ]; then java="$JAVA_HOME/bin/java"; else java=java; fi
+nargs=$#
+for arg do
+  case "$arg" in
+    -J-*) set -- "$@" "\${arg#-J}" ;;
+  esac
+done
+set -- "$@" -jar "$(dirname "$0")/${jarName}"
+i=0
+for arg do
+  i=$((i + 1))
+  if [ "$i" -gt "$nargs" ]; then break; fi
+  case "$arg" in
+    -J-*) ;;
+    *) set -- "$@" "$arg" ;;
+  esac
+done
+shift "$nargs"
+exec "$java" "$@"
+`
+}
+
+export function windowsJarWrapper(jarName: string): string {
+  return [
+    '@echo off',
+    'setlocal',
+    'set "JAVA=java"',
+    'if defined JAVA_HOME set "JAVA=%JAVA_HOME%\\bin\\java"',
+    `"%JAVA%" -jar "%~dp0${jarName}" %*`,
+    '',
+  ].join('\r\n')
+}
+
+// The java command, from JAVA_HOME if it's set
+function javaCommand(): string {
+  const javaHome = process.env.JAVA_HOME
+  const java = process.platform === 'win32' ? 'java.exe' : 'java'
+  return javaHome ? path.join(javaHome, 'bin', java) : java
+}
+
 async function downloadJvmCoursier(
   config: Config,
   launcherType: 'thin' | 'assembly',
@@ -307,16 +352,10 @@ async function downloadJvmCoursier(
     fs.copyFileSync(jarDownloaded, path.join(tempDir, 'coursier.jar'))
 
     if (process.platform === 'win32') {
-      fs.writeFileSync(
-        path.join(tempDir, 'cs.bat'),
-        '@echo off\njava -jar "%~dp0coursier.jar" %*\n',
-      )
+      fs.writeFileSync(path.join(tempDir, 'cs.bat'), windowsJarWrapper('coursier.jar'))
     } else {
       const wrapperPath = path.join(tempDir, 'cs')
-      fs.writeFileSync(
-        wrapperPath,
-        '#!/bin/sh\nexec java -jar "$(dirname "$0")/coursier.jar" "$@"\n',
-      )
+      fs.writeFileSync(wrapperPath, unixJarWrapper('coursier.jar'))
       fs.chmodSync(wrapperPath, 0o755)
     }
     return { path: tempDir, isDir: true }
@@ -331,7 +370,7 @@ async function downloadJvmCoursier(
 
   const tempDir = temp(fs.mkdtempSync(path.join(os.tmpdir(), 'cs-thin-')))
   fs.copyFileSync(filePath, path.join(tempDir, 'coursier'))
-  fs.writeFileSync(path.join(tempDir, 'cs.bat'), '@echo off\njava -jar "%~dp0coursier" %*\n')
+  fs.writeFileSync(path.join(tempDir, 'cs.bat'), windowsJarWrapper('coursier'))
   return { path: tempDir, isDir: true }
 }
 
@@ -564,8 +603,8 @@ async function gunzip(archive: string, temp: TempPaths): Promise<string> {
 
 // How to run the installed launcher
 interface Coursier {
-  // Run via `java <JVM args> -jar <jar>`: assembly launchers (whose cs wrapper doesn't handle
-  // -J args) and, on Windows, thin launchers too
+  // Run via `java <JVM args> -jar <jar>`: JVM launchers (whose cs.bat wrapper on Windows doesn't
+  // handle -J args)
   jar?: string
   // The Windows ARM64 jpackage launcher (cs-aarch64-pc-win32-jvm.zip) does not support
   // GraalVM-style -J flags; they are treated as application args and break CLI parsing.
@@ -587,14 +626,12 @@ async function installCoursier(config: Config): Promise<Coursier> {
         propertiesOnly: false,
       }
     }
-    if (process.platform === 'win32') {
-      return {
-        jar: path.join(jvmLauncherPath, 'coursier'),
-        usesJavaToolOptions: false,
-        propertiesOnly: false,
-      }
+    // The thin launcher is a JAR too, with a shell script preamble on Unix
+    return {
+      jar: path.join(jvmLauncherPath, process.platform === 'win32' ? 'coursier' : 'cs'),
+      usesJavaToolOptions: false,
+      propertiesOnly: false,
     }
-    return { usesJavaToolOptions: false, propertiesOnly: false }
   }
 
   const csCached = await installNativeCoursier(config)
@@ -648,7 +685,7 @@ async function cs(
   const csArgs = csCommandArgs(command, args, withRepositories ? config : undefined)
 
   if (coursier.jar) {
-    return execOutput('java', [
+    return execOutput(javaCommand(), [
       ...extraJvmArgs.map(arg => arg.slice(2)),
       '-jar',
       coursier.jar,
