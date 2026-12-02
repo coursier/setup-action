@@ -302,8 +302,8 @@ export function coursierDownloadUrl(
   launcher: string,
 ): string {
   const repository = useVirtusLabRepo(version, platform, arch)
-    ? 'https://github.com/VirtusLab/coursier-m1/'
-    : 'https://github.com/coursier/coursier/'
+    ? 'https://github.com/VirtusLab/coursier-m1'
+    : 'https://github.com/coursier/coursier'
   const baseUrl = `${repository}/releases/download/${getReleaseTag(version)}/cs-${getCoursierArchitecture(arch)}`
   const launcherSuffix = launcher ? `-${launcher}` : ''
   switch (platform) {
