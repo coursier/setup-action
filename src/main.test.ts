@@ -17,22 +17,10 @@ import {
   parseMirrors,
   parseVersionInput,
   quoteJavaToolOption,
-  splitMilestone,
   useVirtusLabRepo,
   validateLauncher,
 } from './main'
 import pinnedChecksums from './checksums.json'
-
-describe('splitMilestone', () => {
-  it('splits milestone versions', () => {
-    assert.deepEqual(splitMilestone('2.1.25-M3'), ['2.1.25', 3])
-    assert.deepEqual(splitMilestone('2.1.25-M10'), ['2.1.25', 10])
-  })
-
-  it('sorts releases after all milestones', () => {
-    assert.deepEqual(splitMilestone('2.1.25'), ['2.1.25', Number.MAX_SAFE_INTEGER])
-  })
-})
 
 describe('compareCoursierVersions', () => {
   it('compares plain versions', () => {
@@ -51,6 +39,32 @@ describe('compareCoursierVersions', () => {
     assert.equal(compareCoursierVersions('2.1.25-M3', '2.1.25-M10'), -1)
     assert.equal(compareCoursierVersions('2.1.25-M10', '2.1.25-M3'), 1)
     assert.equal(compareCoursierVersions('2.1.25-M3', '2.1.25-M3'), 0)
+  })
+
+  it('sorts release candidates after milestones, and before the release', () => {
+    assert.equal(compareCoursierVersions('2.1.25-RC1', '2.1.25-M3'), 1)
+    assert.equal(compareCoursierVersions('2.1.25-M3', '2.1.25-RC1'), -1)
+    assert.equal(compareCoursierVersions('2.1.25-RC1', '2.1.25'), -1)
+    assert.equal(compareCoursierVersions('2.1.25-RC2', '2.1.25-RC10'), -1)
+    assert.equal(compareCoursierVersions('2.1.25-RC1', '2.1.25-rc1'), 0)
+  })
+
+  it('sorts extra qualifiers after the version they extend', () => {
+    assert.equal(compareCoursierVersions('2.1.25-M3-1', '2.1.25-M3'), 1)
+    assert.equal(compareCoursierVersions('2.1.25-M3', '2.1.25-M3-1'), -1)
+    assert.equal(compareCoursierVersions('2.1.25-M3-1', '2.1.25-M4'), -1)
+    assert.equal(compareCoursierVersions('2.1.25-M3-2', '2.1.25-M3-10'), -1)
+    assert.equal(compareCoursierVersions('2.1.25-1', '2.1.25'), 1)
+  })
+
+  it('handles any number of release parts', () => {
+    assert.equal(compareCoursierVersions('2.1.25.1', '2.1.25'), 1)
+    assert.equal(compareCoursierVersions('2.1', '2.1.0'), 0)
+    assert.equal(compareCoursierVersions('2.1.0.0.1', '2.1.0.0.2'), -1)
+  })
+
+  it('rejects invalid versions', () => {
+    assert.throws(() => compareCoursierVersions('nightly', '2.1.25'), /Invalid Coursier version/)
   })
 
   it('compares release parts before milestone numbers', () => {
@@ -114,6 +128,8 @@ describe('useVirtusLabRepo', () => {
   it('is used on Linux arm64 before 2.1.25-M3', () => {
     assert.equal(useVirtusLabRepo('2.1.24', 'linux', 'arm64'), true)
     assert.equal(useVirtusLabRepo('2.1.25-M2', 'linux', 'arm64'), true)
+    assert.equal(useVirtusLabRepo('2.1.25-M3-1', 'linux', 'arm64'), false)
+    assert.equal(useVirtusLabRepo('2.1.25-RC1', 'linux', 'arm64'), false)
     assert.equal(useVirtusLabRepo('2.1.25-M3', 'linux', 'arm64'), false)
     assert.equal(useVirtusLabRepo('2.1.25-M10', 'linux', 'arm64'), false)
     assert.equal(useVirtusLabRepo('2.1.25', 'linux', 'arm64'), false)

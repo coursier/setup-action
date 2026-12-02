@@ -8,10 +8,6 @@ import * as tc from '@actions/tool-cache'
 import * as zlib from 'zlib'
 import { pipeline } from 'stream/promises'
 
-// would have preferred to use coursier.core.Version here,
-// but coursier is not published on npm
-import { compareVersions } from 'compare-versions'
-
 import checksums from './checksums.json'
 
 // Updated by the update-coursier workflow, which expects this exact format
@@ -22,19 +18,61 @@ export const defaultVersion = '2.1.27'
 // attestation it verified. Downloads of other versions (and of nightlies) aren't verified.
 const pinnedChecksums: { [version: string]: { [asset: string]: string } | undefined } = checksums
 
-// compare-versions doesn't know about Coursier milestone versions, like "2.1.25-M3",
-// which come *before* the corresponding release ("2.1.25"). Split those in two, so that
-// we can compare the release parts first, and the milestone numbers only as a tie-breaker.
-export function splitMilestone(version: string): [string, number] {
-  const match = /^(.+)-M(\d+)$/.exec(version)
-  return match ? [match[1], parseInt(match[2], 10)] : [version, Number.MAX_SAFE_INTEGER]
+// Coursier versions are made of a numeric release part, like "2.1.25", optionally followed by
+// qualifiers, like "-M3" or "-RC1". Milestones come before release candidates, which come before
+// the corresponding release, and extra qualifiers come after the ones they extend ("2.1.25-M3-1"
+// comes after "2.1.25-M3"). (We would have used coursier.core.Version, but it's not on npm.)
+// Each qualifier is ranked, then compared within its rank.
+type Qualifier = [rank: number, value: number | string]
+const releaseRank = 3
+
+function parseQualifier(token: string): Qualifier {
+  const milestone = /^M(\d+)$/i.exec(token)
+  if (milestone) return [0, parseInt(milestone[1], 10)]
+  const releaseCandidate = /^RC(\d+)$/i.exec(token)
+  if (releaseCandidate) return [1, parseInt(releaseCandidate[1], 10)]
+  if (/^\d+$/.test(token)) return [4, parseInt(token, 10)]
+  return [2, token]
+}
+
+function parseCoursierVersion(version: string): {
+  release: number[]
+  qualifiers: Qualifier[]
+} {
+  const match = /^(\d+(?:\.\d+)*)(?:[.-]([0-9A-Za-z.-]+))?$/.exec(version)
+  if (!match) throw new Error(`Invalid Coursier version: ${version}`)
+  return {
+    release: match[1].split('.').map(part => parseInt(part, 10)),
+    qualifiers: (match[2] ?? '').split(/[.-]/).filter(Boolean).map(parseQualifier),
+  }
+}
+
+function compareQualifiers(a: Qualifier, b: Qualifier): number {
+  if (a[0] !== b[0]) return Math.sign(a[0] - b[0])
+  if (typeof a[1] === 'number' && typeof b[1] === 'number') return Math.sign(a[1] - b[1])
+  return a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0
 }
 
 export function compareCoursierVersions(a: string, b: string): number {
-  const [aVersion, aMilestone] = splitMilestone(a)
-  const [bVersion, bMilestone] = splitMilestone(b)
-  const versionComparison = compareVersions(aVersion, bVersion)
-  return versionComparison === 0 ? Math.sign(aMilestone - bMilestone) : versionComparison
+  const aVersion = parseCoursierVersion(a)
+  const bVersion = parseCoursierVersion(b)
+  const releaseLength = Math.max(aVersion.release.length, bVersion.release.length)
+  for (let i = 0; i < releaseLength; i++) {
+    const comparison = Math.sign((aVersion.release[i] ?? 0) - (bVersion.release[i] ?? 0))
+    if (comparison !== 0) return comparison
+  }
+  const qualifiersLength = Math.max(aVersion.qualifiers.length, bVersion.qualifiers.length)
+  for (let i = 0; i < qualifiersLength; i++) {
+    // No qualifier at all means a release, ranked between pre-releases and post-releases.
+    // A missing extra qualifier comes before any other.
+    const missing: Qualifier = i === 0 ? [releaseRank, 0] : [-1, 0]
+    const comparison = compareQualifiers(
+      aVersion.qualifiers[i] ?? missing,
+      bVersion.qualifiers[i] ?? missing,
+    )
+    if (comparison !== 0) return comparison
+  }
+  return 0
 }
 
 // Nightly builds are published under the fixed tag "nightly" (no "v" prefix).
