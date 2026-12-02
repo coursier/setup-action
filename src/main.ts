@@ -356,7 +356,9 @@ export function coursierDownloadUrl(
     case 'win32':
       return `${baseUrl}-pc-win32${launcherSuffix}.zip`
     default:
-      throw new Error(`Unknown process.platform: ${platform}`)
+      throw new Error(
+        `Unsupported platform: ${platform} (supported platforms: linux, darwin, win32)`,
+      )
   }
 }
 
@@ -364,73 +366,38 @@ async function downloadCoursier(
   config: Config,
   launcher: string,
 ): Promise<{ path: string; isDir: boolean }> {
-  const architecture = getCoursierArchitecture(process.arch)
   // Windows ARM64 has no GraalVM native image; the default artifact is the jpackage JVM distribution
   // (cs-aarch64-pc-win32-jvm.zip), which embeds a runtime under app/ and runtime/.
-  const effectiveLauncher =
-    launcher !== ''
-      ? launcher
-      : process.platform === 'win32' && process.arch === 'arm64'
-        ? 'jvm'
-        : ''
-  const isWindowsJvmPackagedLauncher =
-    process.platform === 'win32' && process.arch === 'arm64' && effectiveLauncher === 'jvm'
-  let csBinary = ''
-  switch (process.platform) {
-    case 'linux': {
-      const url = coursierDownloadUrl(
-        config.csVersion,
-        process.platform,
-        process.arch,
-        effectiveLauncher,
-      )
-      const archive = await downloadVerified(url, config.csVersion)
-      csBinary = await gunzip(archive)
-      break
-    }
-    case 'darwin': {
-      const url = coursierDownloadUrl(
-        config.csVersion,
-        process.platform,
-        process.arch,
-        effectiveLauncher,
-      )
-      const archive = await downloadVerified(url, config.csVersion)
-      csBinary = await gunzip(archive)
-      break
-    }
-    case 'win32': {
-      const url = coursierDownloadUrl(
-        config.csVersion,
-        process.platform,
-        process.arch,
-        effectiveLauncher,
-      )
-      const guid = await downloadVerified(url, config.csVersion)
-      // Expand-Archive (used by tc.extractZip on some Windows setups) requires a .zip extension
-      const archive = `${guid}.zip`
-      fs.renameSync(guid, archive)
-      const destDir = await tc.extractZip(archive, guid)
-      if (isWindowsJvmPackagedLauncher) {
-        // jpackage layout: cs.exe plus app/ and runtime/ — keep the full tree.
-        return { path: destDir, isDir: true }
-      }
-      const exeName = `cs-${architecture}-pc-win32.exe`
-      const exe = fs
-        .readdirSync(destDir, { recursive: true, encoding: 'utf8' })
-        .find(entry => path.basename(entry) === exeName)
-      if (!exe) throw new Error(`${exeName} not found in ${url}`)
-      csBinary = path.join(destDir, exe)
-      break
-    }
-    default:
-      throw new Error(
-        `Unsupported platform: ${process.platform} (supported platforms: linux, darwin, win32)`,
-      )
+  const isWindowsArm64 = process.platform === 'win32' && process.arch === 'arm64'
+  const effectiveLauncher = launcher || (isWindowsArm64 ? 'jvm' : '')
+  const url = coursierDownloadUrl(
+    config.csVersion,
+    process.platform,
+    process.arch,
+    effectiveLauncher,
+  )
+  const downloaded = await downloadVerified(url, config.csVersion)
+
+  if (process.platform !== 'win32') {
+    const csBinary = await gunzip(downloaded)
+    fs.chmodSync(csBinary, 0o755)
+    return { path: csBinary, isDir: false }
   }
-  if (!csBinary) throw new Error(`Couldn't download Coursier`)
-  if (process.platform !== 'win32') fs.chmodSync(csBinary, 0o755)
-  return { path: csBinary, isDir: false }
+
+  // Expand-Archive (used by tc.extractZip on some Windows setups) requires a .zip extension
+  const archive = `${downloaded}.zip`
+  fs.renameSync(downloaded, archive)
+  const destDir = await tc.extractZip(archive, downloaded)
+  if (isWindowsArm64 && effectiveLauncher === 'jvm') {
+    // jpackage layout: cs.exe plus app/ and runtime/ — keep the full tree.
+    return { path: destDir, isDir: true }
+  }
+  const exeName = `cs-${getCoursierArchitecture(process.arch)}-pc-win32.exe`
+  const exe = fs
+    .readdirSync(destDir, { recursive: true, encoding: 'utf8' })
+    .find(entry => path.basename(entry) === exeName)
+  if (!exe) throw new Error(`${exeName} not found in ${url}`)
+  return { path: path.join(destDir, exe), isDir: false }
 }
 
 // Whether the HTTP status of a failed download means that the release asset doesn't exist.
