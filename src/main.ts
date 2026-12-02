@@ -454,7 +454,8 @@ async function cacheNativeLauncher(config: Config, launcher: string): Promise<st
     : await tc.cacheFile(downloaded.path, binaryName, toolName, config.csVersion)
 }
 
-async function installNativeCoursier(config: Config): Promise<void> {
+// Installs the native launcher, and returns the directory it was installed to
+async function installNativeCoursier(config: Config): Promise<string> {
   let csCached: string
   try {
     csCached = await cacheNativeLauncher(config, config.nativeLauncher)
@@ -473,6 +474,7 @@ async function installNativeCoursier(config: Config): Promise<void> {
     }
   }
   core.addPath(csCached)
+  return csCached
 }
 
 // JVM options accepted in extraJvmArgs (after removing the optional -J prefix): system properties,
@@ -599,8 +601,11 @@ async function installCoursier(config: Config): Promise<Coursier> {
     return { usesJavaToolOptions: false, propertiesOnly: false }
   }
 
-  await installNativeCoursier(config)
-  const usesJavaToolOptions = process.platform === 'win32' && process.arch === 'arm64'
+  const csCached = await installNativeCoursier(config)
+  // The jpackage distribution (the default launcher on Windows ARM64) bundles its Java runtime
+  // under runtime/, unlike GraalVM native launchers
+  const usesJavaToolOptions =
+    process.platform === 'win32' && fs.existsSync(path.join(csCached, 'runtime'))
   const ignored = usesJavaToolOptions ? [] : config.extraJvmArgs.filter(arg => !isPropertyArg(arg))
   if (ignored.length) {
     core.warning(
