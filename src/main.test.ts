@@ -7,6 +7,7 @@ import {
   checkExistingJavaHome,
   compareCoursierVersions,
   coursierDownloadUrl,
+  csCommandArgs,
   defaultVersion,
   envWithJavaToolOptions,
   getCoursierArchitecture,
@@ -294,6 +295,39 @@ describe('quoteJavaToolOption', () => {
   it('single-quotes double quotes', () => {
     assert.equal(quoteJavaToolOption('-Dfoo=a"b c'), `"-Dfoo=a"'"'"b c"`)
     assert.equal(quoteJavaToolOption('-Dfoo="x"'), `"-Dfoo="'"'"x"'"'""`)
+  })
+})
+
+describe('csCommandArgs', () => {
+  const repositories = {
+    disableDefaultRepos: true,
+    customRepositories: ['https://a', 'ivy2Local'],
+  }
+
+  it('passes the repository options right after the command name', () => {
+    assert.deepEqual(csCommandArgs('java', ['--jvm', '21', '-version'], repositories), [
+      'java',
+      '--no-default',
+      '-r',
+      'https://a',
+      '-r',
+      'ivy2Local',
+      '--jvm',
+      '21',
+      '-version',
+    ])
+    assert.deepEqual(
+      csCommandArgs('install', ['--contrib', 'sbt'], {
+        disableDefaultRepos: false,
+        customRepositories: ['https://a'],
+      }),
+      ['install', '-r', 'https://a', '--contrib', 'sbt'],
+    )
+  })
+
+  it('passes no repository options when not asked to', () => {
+    assert.deepEqual(csCommandArgs('version', []), ['version'])
+    assert.deepEqual(csCommandArgs('--help', []), ['--help'])
   })
 })
 
