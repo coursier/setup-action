@@ -304,6 +304,18 @@ describe('parseExtraJvmArgs', () => {
     assert.deepEqual(parse('-Da=1 -Db=2'), ['-J-Da=1', '-J-Db=2'])
     assert.throws(() => parse('-Dfoo=a b'), /Invalid JVM argument: b/)
   })
+
+  it('takes a single line ending with a newline as a single arg if needed', () => {
+    // as given by a YAML block scalar
+    assert.deepEqual(parse('-Dcoursier.cache=/path/with some spaces/cache\n'), [
+      '-J-Dcoursier.cache=/path/with some spaces/cache',
+    ])
+    assert.deepEqual(parse('\n  -Dfoo=a b  \n\n'), ['-J-Dfoo=a b'])
+    // the space-separated form still works there
+    assert.deepEqual(parse('-Xmx2g -Dfoo=bar\n'), ['-J-Xmx2g', '-J-Dfoo=bar'])
+    assert.deepEqual(parse('-Xmx2g\n'), ['-J-Xmx2g'])
+    assert.throws(() => parse('-Xmx2g foo\n'), /Invalid JVM argument: -Xmx2g foo/)
+  })
 })
 
 describe('quoteJavaToolOption', () => {
