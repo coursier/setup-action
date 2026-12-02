@@ -931,9 +931,17 @@ export async function run(): Promise<void> {
       const apps: string[] = core.getInput('apps').split(/\s+/).filter(Boolean)
       if (apps.length) {
         const coursierBinDir = path.join(os.homedir(), 'cs', 'bin')
+        await cs(
+          config,
+          coursier,
+          'install',
+          ['--install-dir', coursierBinDir, '--contrib', ...apps],
+          true,
+        )
+        // Only once the apps are installed, so that a failure leaves the environment of
+        // later steps untouched
         core.exportVariable('COURSIER_BIN_DIR', coursierBinDir)
         core.addPath(coursierBinDir)
-        await cs(config, coursier, 'install', ['--contrib', ...apps], true)
         core.setOutput('cs-bin-dir', coursierBinDir)
       }
     })
