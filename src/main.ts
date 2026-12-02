@@ -74,10 +74,13 @@ export function useVirtusLabRepo(version: string, platform: string, arch: string
 export function getCoursierArchitecture(arch: string): string {
   if (arch === 'x64') {
     return 'x86_64'
-  } else if (arch === 'arm' || arch === 'arm64') {
+  } else if (arch === 'arm64') {
     return 'aarch64'
   } else {
-    throw new Error(`Coursier does not have support for the ${arch} architecture`)
+    // 'arm' is 32-bit ARM, which can't run the aarch64 launchers
+    throw new Error(
+      `Coursier does not have native launchers for the ${arch} architecture. If Java is installed, use a JVM launcher (launcher: thin or launcher: assembly) instead`,
+    )
   }
 }
 

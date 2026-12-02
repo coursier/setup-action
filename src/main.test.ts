@@ -133,11 +133,11 @@ describe('getCoursierArchitecture', () => {
   it('maps Node architectures', () => {
     assert.equal(getCoursierArchitecture('x64'), 'x86_64')
     assert.equal(getCoursierArchitecture('arm64'), 'aarch64')
-    assert.equal(getCoursierArchitecture('arm'), 'aarch64')
   })
 
   it('rejects unsupported architectures', () => {
-    assert.throws(() => getCoursierArchitecture('ia32'), /does not have support for the ia32/)
+    assert.throws(() => getCoursierArchitecture('ia32'), /native launchers for the ia32/)
+    assert.throws(() => getCoursierArchitecture('arm'), /native launchers for the arm /)
   })
 })
 
