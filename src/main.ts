@@ -164,9 +164,33 @@ export function checkChecksumRequirement(
   }
 }
 
-async function downloadVerified(url: string, csVersion: string): Promise<string> {
+// Registers a temporary file or directory, to be removed once done with it. Returns its path.
+type TempPaths = (path: string) => string
+
+// Runs f, then removes the temporary files and directories it registered, whether it
+// succeeded or not. tc.cacheFile / tc.cacheDir copy what they cache, so the downloaded files
+// aren't needed once cached.
+async function withTempPaths<T>(f: (temp: TempPaths) => Promise<T>): Promise<T> {
+  const paths: string[] = []
+  try {
+    return await f(p => {
+      paths.push(p)
+      return p
+    })
+  } finally {
+    for (const p of paths.reverse()) {
+      try {
+        fs.rmSync(p, { recursive: true, force: true })
+      } catch (error: unknown) {
+        core.debug(`Could not remove ${p}: ${error instanceof Error ? error.message : error}`)
+      }
+    }
+  }
+}
+
+async function downloadVerified(url: string, csVersion: string, temp: TempPaths): Promise<string> {
   console.log(`Downloading ${url}`)
-  const filePath = await tc.downloadTool(url)
+  const filePath = temp(await tc.downloadTool(url))
   const asset = url.slice(url.lastIndexOf('/') + 1)
   const versionChecksums = Object.hasOwn(pinnedChecksums, csVersion)
     ? pinnedChecksums[csVersion]
@@ -178,7 +202,6 @@ async function downloadVerified(url: string, csVersion: string): Promise<string>
   const expected = Object.hasOwn(versionChecksums, asset) ? versionChecksums[asset] : undefined
   const actual = await sha256(filePath)
   if (actual !== expected) {
-    fs.rmSync(filePath, { force: true })
     throw new Error(
       expected
         ? `Checksum mismatch for ${url}: expected SHA-256 ${expected}, got ${actual}`
@@ -273,13 +296,14 @@ function readConfig(): Config {
 async function downloadJvmCoursier(
   config: Config,
   launcherType: 'thin' | 'assembly',
+  temp: TempPaths,
 ): Promise<{ path: string; isDir: boolean }> {
   const baseUrl = `https://github.com/coursier/coursier/releases/download/${config.releaseTag}`
 
   if (launcherType === 'assembly') {
     const url = `${baseUrl}/coursier.jar`
-    const jarDownloaded = await downloadVerified(url, config.csVersion)
-    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cs-assembly-'))
+    const jarDownloaded = await downloadVerified(url, config.csVersion, temp)
+    const tempDir = temp(fs.mkdtempSync(path.join(os.tmpdir(), 'cs-assembly-')))
     fs.copyFileSync(jarDownloaded, path.join(tempDir, 'coursier.jar'))
 
     if (process.platform === 'win32') {
@@ -299,13 +323,13 @@ async function downloadJvmCoursier(
   }
 
   const url = `${baseUrl}/coursier`
-  const filePath = await downloadVerified(url, config.csVersion)
+  const filePath = await downloadVerified(url, config.csVersion, temp)
   if (process.platform !== 'win32') {
     fs.chmodSync(filePath, 0o755)
     return { path: filePath, isDir: false }
   }
 
-  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cs-thin-'))
+  const tempDir = temp(fs.mkdtempSync(path.join(os.tmpdir(), 'cs-thin-')))
   fs.copyFileSync(filePath, path.join(tempDir, 'coursier'))
   fs.writeFileSync(path.join(tempDir, 'cs.bat'), '@echo off\njava -jar "%~dp0coursier" %*\n')
   return { path: tempDir, isDir: true }
@@ -316,26 +340,16 @@ async function installJvmCoursier(
   launcherType: 'thin' | 'assembly',
 ): Promise<string> {
   const toolName = `cs-${launcherType}`
-  const previous = tc.find(toolName, config.csVersion)
-  if (previous) {
-    core.addPath(previous)
-    return previous
-  }
-
-  const { path: binaryPath, isDir } = await downloadJvmCoursier(config, launcherType)
-  if (!isDir) {
-    const csCached = await tc.cacheFile(binaryPath, 'cs', toolName, config.csVersion)
-    core.addPath(csCached)
-    return csCached
-  }
-
-  try {
-    const csCached = await tc.cacheDir(binaryPath, toolName, config.csVersion)
-    core.addPath(csCached)
-    return csCached
-  } finally {
-    fs.rmSync(binaryPath, { recursive: true, force: true })
-  }
+  const csCached =
+    tc.find(toolName, config.csVersion) ||
+    (await withTempPaths(async temp => {
+      const downloaded = await downloadJvmCoursier(config, launcherType, temp)
+      return downloaded.isDir
+        ? await tc.cacheDir(downloaded.path, toolName, config.csVersion)
+        : await tc.cacheFile(downloaded.path, 'cs', toolName, config.csVersion)
+    }))
+  core.addPath(csCached)
+  return csCached
 }
 
 // Returns the URL of the native launcher archive for the given platform / architecture.
@@ -368,6 +382,7 @@ export function coursierDownloadUrl(
 async function downloadCoursier(
   config: Config,
   launcher: string,
+  temp: TempPaths,
 ): Promise<{ path: string; isDir: boolean }> {
   // Windows ARM64 has no GraalVM native image; the default artifact is the jpackage JVM distribution
   // (cs-aarch64-pc-win32-jvm.zip), which embeds a runtime under app/ and runtime/.
@@ -379,18 +394,19 @@ async function downloadCoursier(
     process.arch,
     effectiveLauncher,
   )
-  const downloaded = await downloadVerified(url, config.csVersion)
+  const downloaded = await downloadVerified(url, config.csVersion, temp)
 
   if (process.platform !== 'win32') {
-    const csBinary = await gunzip(downloaded)
+    const csBinary = await gunzip(downloaded, temp)
     fs.chmodSync(csBinary, 0o755)
     return { path: csBinary, isDir: false }
   }
 
   // Expand-Archive (used by tc.extractZip on some Windows setups) requires a .zip extension
-  const archive = `${downloaded}.zip`
+  const archive = temp(`${downloaded}.zip`)
   fs.renameSync(downloaded, archive)
-  const destDir = await tc.extractZip(archive, downloaded)
+  // extracted where the download was
+  const destDir = temp(await tc.extractZip(archive, downloaded))
   if (isWindowsArm64 && effectiveLauncher === 'jvm') {
     // jpackage layout: cs.exe plus app/ and runtime/ — keep the full tree.
     if (!fs.existsSync(path.join(destDir, 'cs.exe'))) {
@@ -426,11 +442,13 @@ async function cacheNativeLauncher(config: Config, launcher: string): Promise<st
   const previous = tc.find(toolName, config.csVersion)
   if (previous) return previous
 
-  const downloaded = await downloadCoursier(config, launcher)
   const binaryName = process.platform === 'win32' ? 'cs.exe' : 'cs'
-  return downloaded.isDir
-    ? await tc.cacheDir(downloaded.path, toolName, config.csVersion)
-    : await tc.cacheFile(downloaded.path, binaryName, toolName, config.csVersion)
+  return withTempPaths(async temp => {
+    const downloaded = await downloadCoursier(config, launcher, temp)
+    return downloaded.isDir
+      ? await tc.cacheDir(downloaded.path, toolName, config.csVersion)
+      : await tc.cacheFile(downloaded.path, binaryName, toolName, config.csVersion)
+  })
 }
 
 // Installs the native launcher, and returns the directory it was installed to
@@ -537,11 +555,10 @@ export function parseCustomRepositories(input: string): string[] {
     .filter(Boolean)
 }
 
-// Decompresses a .gz file next to it, removes the archive, and returns the decompressed file path
-async function gunzip(archive: string): Promise<string> {
-  const dest = `${archive}-cs`
+// Decompresses a .gz file next to it, and returns the decompressed file path
+async function gunzip(archive: string, temp: TempPaths): Promise<string> {
+  const dest = temp(`${archive}-cs`)
   await pipeline(fs.createReadStream(archive), zlib.createGunzip(), fs.createWriteStream(dest))
-  fs.rmSync(archive, { force: true })
   return dest
 }
 
