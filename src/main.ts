@@ -14,7 +14,8 @@ import { compareVersions } from 'compare-versions'
 
 import checksums from './checksums.json'
 
-const defaultVersion = '2.1.27'
+// Updated by the update-coursier workflow, which expects this exact format
+export const defaultVersion = '2.1.27'
 
 // SHA-256 of the Coursier release assets, per version then per asset name. The update-coursier
 // workflow regenerates it for the default version, from assets whose build provenance
