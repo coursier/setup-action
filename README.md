@@ -146,7 +146,7 @@ steps:
 
 `mirrors` works at a lower level: before any `cs` command runs, entries are written to a mirror file owned by the action (under `$RUNNER_TEMP`), and apply to every repository Coursier sees, including the ones declared by app descriptors. The path of that file is exported as `COURSIER_EXTRA_MIRRORS`, so that Coursier-based tools in later steps of the job, such as sbt, Mill or Scala CLI, use these mirrors too.
 
-Your own Coursier mirror configuration (`mirror.properties` in the Coursier config directory, or `COURSIER_MIRRORS`) is left untouched and still applies. If `COURSIER_EXTRA_MIRRORS` is already set, the mirrors of that file are copied into the action's file, as Coursier only accepts a single file there.
+Your own Coursier mirror configuration (`mirror.properties` in the Coursier config directory, or `COURSIER_MIRRORS`) is left untouched and still applies. If `COURSIER_EXTRA_MIRRORS` is already set, the mirrors of that file are copied into the action's file, as Coursier only accepts a single file there. When the action runs several times in a job, the `mirrors` of each run replace the ones of the previous run, and the mirrors of your own `COURSIER_EXTRA_MIRRORS` file are kept.
 
 Each line of `mirrors` is a `from=to` entry. The `from` side can be a comma-separated list of URLs. Empty lines and lines starting with `#` are ignored.
 
