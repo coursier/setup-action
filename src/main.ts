@@ -823,19 +823,31 @@ function writeMirrorsFile(): void {
 
 // Decides whether the "Install JVM" step keeps a pre-existing JAVA_HOME. It's kept only when
 // the jvm input is empty and JAVA_HOME contains a java launcher. A stale JAVA_HOME (common on
-// self-hosted runners, or after a runner image update) is reported via invalidJavaHome, and
-// Coursier's default JVM gets installed instead. We fall back rather than fail: the user didn't
-// ask for a specific JVM, so any working one fulfils the request, and failing would break
-// workflows that worked before over an environment issue they may not control.
+// self-hosted runners, or after a runner image update) is reported via invalidJavaHome, whether
+// the jvm input is set or not, so that it can be ignored, and Coursier's default JVM gets
+// installed instead. We fall back rather than fail: the user didn't ask for a specific JVM, so
+// any working one fulfils the request, and failing would break workflows that worked before
+// over an environment issue they may not control.
 export function checkExistingJavaHome(
   jvmInput: string,
   javaHome: string | undefined,
   platform: string,
-  exists: (p: string) => boolean,
+  isExecutableFile: (p: string) => boolean,
 ): { keep: true; javaHome: string } | { keep: false; invalidJavaHome?: string } {
-  if (jvmInput || !javaHome) return { keep: false }
+  if (!javaHome) return { keep: false }
   const java = path.join(javaHome, 'bin', platform === 'win32' ? 'java.exe' : 'java')
-  return exists(java) ? { keep: true, javaHome } : { keep: false, invalidJavaHome: javaHome }
+  if (!isExecutableFile(java)) return { keep: false, invalidJavaHome: javaHome }
+  return jvmInput ? { keep: false } : { keep: true, javaHome }
+}
+
+function isExecutableFile(p: string): boolean {
+  try {
+    if (!fs.statSync(p).isFile()) return false
+    if (process.platform !== 'win32') fs.accessSync(p, fs.constants.X_OK)
+    return true
+  } catch {
+    return false
+  }
 }
 
 export async function run(): Promise<void> {
@@ -844,16 +856,20 @@ export async function run(): Promise<void> {
     checkChecksumRequirement(config.csVersion, config.requireChecksum)
     writeMirrorsFile()
 
+    const jvmInput = core.getInput('jvm')
     const existingJavaHome = checkExistingJavaHome(
-      core.getInput('jvm'),
+      jvmInput,
       process.env.JAVA_HOME,
       process.platform,
-      fs.existsSync,
+      isExecutableFile,
     )
     if (!existingJavaHome.keep && existingJavaHome.invalidJavaHome) {
-      core.warning(
-        `JAVA_HOME is set to ${existingJavaHome.invalidJavaHome}, but no java launcher was found under its bin directory. Ignoring it, and installing Coursier's default JVM instead (set the jvm input to pick a specific JVM).`,
-      )
+      const message = `JAVA_HOME is set to ${existingJavaHome.invalidJavaHome}, but no java launcher was found under its bin directory`
+      if (jvmInput) core.info(`${message}, ignoring it`)
+      else
+        core.warning(
+          `${message}. Ignoring it, and installing Coursier's default JVM instead (set the jvm input to pick a specific JVM).`,
+        )
       // Don't let our own cs invocations (JVM launchers, or cs picking a "system" JVM) use
       // the stale value. JAVA_HOME is exported again once the JVM is installed.
       delete process.env.JAVA_HOME
@@ -879,12 +895,16 @@ export async function run(): Promise<void> {
     })
 
     await core.group('Install JVM', async () => {
-      const jvmInput = core.getInput('jvm')
       const jvmIndexInput = core.getInput('jvm-index')
       const jvmArg = jvmInput ? ['--jvm', jvmInput] : []
       const jvmIndexArg = jvmIndexInput ? ['--jvm-index', jvmIndexInput] : []
       if (existingJavaHome.keep) {
         core.info(`skipping, JVM is already installed in ${existingJavaHome.javaHome}`)
+        if (jvmIndexInput) {
+          core.warning(
+            'jvm-index is ignored, as the JVM of JAVA_HOME is used (set the jvm input to install a JVM from that index)',
+          )
+        }
         core.setOutput('java-home', existingJavaHome.javaHome)
       } else {
         // Install the JVM with cs java-home, then run its java ourselves, rather than with

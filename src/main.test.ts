@@ -686,9 +686,14 @@ describe('checkExistingJavaHome', () => {
     assert.deepEqual(checkExistingJavaHome('', '', 'linux', existing([])), { keep: false })
   })
 
-  it('ignores JAVA_HOME when the jvm input is set, without checking it', () => {
-    const exists = (): boolean => assert.fail('should not check files')
+  it('ignores JAVA_HOME when the jvm input is set, still reporting it if invalid', () => {
+    const exists = existing([path.join(javaHome, 'bin', 'java')])
     assert.deepEqual(checkExistingJavaHome('21', javaHome, 'linux', exists), { keep: false })
+    assert.deepEqual(checkExistingJavaHome('21', javaHome, 'linux', existing([])), {
+      keep: false,
+      invalidJavaHome: javaHome,
+    })
+    assert.deepEqual(checkExistingJavaHome('21', undefined, 'linux', existing([])), { keep: false })
   })
 })
 
