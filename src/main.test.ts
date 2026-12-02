@@ -19,6 +19,7 @@ import {
   mirrorsFileContent,
   parseCustomRepositories,
   parseExtraJvmArgs,
+  parseLauncher,
   parseMirrors,
   parseVersionInput,
   quoteJavaToolOption,
@@ -185,6 +186,45 @@ describe('validateLauncher', () => {
     assert.throws(() => validateLauncher('preferredLauncher', '-x'), /Invalid preferredLauncher/)
     assert.throws(() => validateLauncher('launcher', 'a b'), /Invalid launcher/)
     assert.throws(() => validateLauncher('launcher', 'a/b'), /Invalid launcher/)
+  })
+})
+
+describe('parseLauncher', () => {
+  it('picks the default native launcher by default', () => {
+    assert.deepEqual(parseLauncher('', '', false), {
+      kind: 'native',
+      flavor: '',
+      fallbackToDefault: false,
+    })
+  })
+
+  it('picks JVM launchers', () => {
+    assert.deepEqual(parseLauncher('thin', '', false), { kind: 'jvm', type: 'thin' })
+    assert.deepEqual(parseLauncher('jvm', '', false), { kind: 'jvm', type: 'thin' })
+    assert.deepEqual(parseLauncher('assembly', '', true), { kind: 'jvm', type: 'assembly' })
+  })
+
+  it('picks native launcher flavors', () => {
+    assert.deepEqual(parseLauncher('static', '', true), {
+      kind: 'native',
+      flavor: 'static',
+      fallbackToDefault: false,
+    })
+    assert.deepEqual(parseLauncher('', 'static', true), {
+      kind: 'native',
+      flavor: 'static',
+      fallbackToDefault: true,
+    })
+    assert.deepEqual(parseLauncher('', '', true), {
+      kind: 'native',
+      flavor: 'container',
+      fallbackToDefault: false,
+    })
+  })
+
+  it('rejects invalid combinations', () => {
+    assert.throws(() => parseLauncher('', 'thin', false), /only accepts native launcher flavors/)
+    assert.throws(() => parseLauncher('static', 'container', false), /cannot both be set/)
   })
 })
 
