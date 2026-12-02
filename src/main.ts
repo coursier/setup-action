@@ -104,8 +104,8 @@ export function useVirtusLabRepo(version: string, platform: string, arch: string
   return (
     version !== 'nightly' &&
     arch === 'arm64' &&
-    ((platform == 'darwin' && compareCoursierVersions(version, '2.1.16') < 0) ||
-      (platform == 'linux' && compareCoursierVersions(version, '2.1.25-M3') < 0))
+    ((platform === 'darwin' && compareCoursierVersions(version, '2.1.16') < 0) ||
+      (platform === 'linux' && compareCoursierVersions(version, '2.1.25-M3') < 0))
   )
 }
 
@@ -189,7 +189,7 @@ async function withTempPaths<T>(f: (temp: TempPaths) => Promise<T>): Promise<T> 
 }
 
 async function downloadVerified(url: string, csVersion: string, temp: TempPaths): Promise<string> {
-  console.log(`Downloading ${url}`)
+  core.info(`Downloading ${url}`)
   const filePath = temp(await tc.downloadTool(url))
   const asset = url.slice(url.lastIndexOf('/') + 1)
   const versionChecksums = Object.hasOwn(pinnedChecksums, csVersion)
@@ -237,6 +237,11 @@ interface Config {
   disableDefaultRepos: boolean
   customRepositories: string[]
   requireChecksum: boolean
+  // Lines of the mirror file (see parseMirrors)
+  mirrors: string[]
+  jvm: string
+  jvmIndex: string
+  apps: string[]
 }
 
 function readConfig(): Config {
@@ -281,6 +286,10 @@ function readConfig(): Config {
 
   const requireChecksum = core.getBooleanInput('requireChecksum')
 
+  const mirrors = parseMirrors(core.getInput('mirrors'))
+
+  const apps = core.getInput('apps').split(/\s+/).filter(Boolean)
+
   return {
     csVersion,
     releaseTag,
@@ -291,6 +300,10 @@ function readConfig(): Config {
     disableDefaultRepos,
     customRepositories,
     requireChecksum,
+    mirrors,
+    jvm: core.getInput('jvm'),
+    jvmIndex: core.getInput('jvm-index'),
+    apps,
   }
 }
 
@@ -770,8 +783,7 @@ function isSamePath(a: string, b: string): boolean {
 const actionMirrorsFileVar = 'COURSIER_SETUP_ACTION_MIRRORS_FILE'
 const userMirrorsFileVar = 'COURSIER_SETUP_ACTION_USER_EXTRA_MIRRORS'
 
-function writeMirrorsFile(): void {
-  const lines = parseMirrors(core.getInput('mirrors'))
+function writeMirrorsFile(lines: string[]): void {
   if (!lines.length) return
   const entryCount = lines.length / 2
 
@@ -854,18 +866,17 @@ export async function run(): Promise<void> {
   try {
     const config = readConfig()
     checkChecksumRequirement(config.csVersion, config.requireChecksum)
-    writeMirrorsFile()
+    writeMirrorsFile(config.mirrors)
 
-    const jvmInput = core.getInput('jvm')
     const existingJavaHome = checkExistingJavaHome(
-      jvmInput,
+      config.jvm,
       process.env.JAVA_HOME,
       process.platform,
       isExecutableFile,
     )
     if (!existingJavaHome.keep && existingJavaHome.invalidJavaHome) {
       const message = `JAVA_HOME is set to ${existingJavaHome.invalidJavaHome}, but no java launcher was found under its bin directory`
-      if (jvmInput) core.info(`${message}, ignoring it`)
+      if (config.jvm) core.info(`${message}, ignoring it`)
       else
         core.warning(
           `${message}. Ignoring it, and installing Coursier's default JVM instead (set the jvm input to pick a specific JVM).`,
@@ -895,12 +906,11 @@ export async function run(): Promise<void> {
     })
 
     await core.group('Install JVM', async () => {
-      const jvmIndexInput = core.getInput('jvm-index')
-      const jvmArg = jvmInput ? ['--jvm', jvmInput] : []
-      const jvmIndexArg = jvmIndexInput ? ['--jvm-index', jvmIndexInput] : []
+      const jvmArg = config.jvm ? ['--jvm', config.jvm] : []
+      const jvmIndexArg = config.jvmIndex ? ['--jvm-index', config.jvmIndex] : []
       if (existingJavaHome.keep) {
         core.info(`skipping, JVM is already installed in ${existingJavaHome.javaHome}`)
-        if (jvmIndexInput) {
+        if (config.jvmIndex) {
           core.warning(
             'jvm-index is ignored, as the JVM of JAVA_HOME is used (set the jvm input to install a JVM from that index)',
           )
@@ -928,7 +938,7 @@ export async function run(): Promise<void> {
     })
 
     await core.group('Install Apps', async () => {
-      const apps: string[] = core.getInput('apps').split(/\s+/).filter(Boolean)
+      const { apps } = config
       if (apps.length) {
         const coursierBinDir = path.join(os.homedir(), 'cs', 'bin')
         await cs(
