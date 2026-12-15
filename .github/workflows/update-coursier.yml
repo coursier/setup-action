@@ -31,10 +31,11 @@ jobs:
         run: |
           version="$INPUT_VERSION"
           if [[ -z "$version" ]]; then
-            # only keep the "v*" tags, so that we ignore the rolling "nightly" release
+            # only keep the "v*" tags, so that we ignore the rolling "nightly" release,
+            # and skip milestones / release candidates
             version=$(
               gh api 'repos/coursier/coursier/releases?per_page=100' \
-                --jq 'map(select((.draft | not) and (.tag_name | startswith("v"))))[0].tag_name'
+                --jq 'map(select((.draft | not) and (.prerelease | not) and (.tag_name | startswith("v"))))[0].tag_name'
             )
           fi
           version=${version#v}
@@ -44,26 +45,50 @@ jobs:
           fi
           echo "Coursier version: $version"
           echo "version=$version" >> "$GITHUB_OUTPUT"
+          current=$(sed -n -E "s/^export const defaultVersion = '([^']+)'$/\1/p" src/main.ts)
+          if [[ -z "$current" ]]; then
+            echo "::error::Could not find the default Coursier version in src/main.ts"
+            exit 1
+          fi
+          echo "Current default Coursier version: $current"
+          # On schedule, don't download and check all the release assets every day for nothing
+          if [[ "$version" = "$current" && "$GITHUB_EVENT_NAME" = "schedule" ]]; then
+            echo "Already up-to-date"
+            echo "up-to-date=true" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Update default Coursier version
+        if: steps.coursier.outputs.up-to-date != 'true'
         env:
           VERSION: ${{ steps.coursier.outputs.version }}
         shell: bash
         run: |
           sed -i -E \
-            "s/^const defaultVersion = '[^']+'$/const defaultVersion = '$VERSION'/" \
+            "s/^export const defaultVersion = '[^']+'$/export const defaultVersion = '$VERSION'/" \
             src/main.ts
+          # sed succeeds even if nothing matched
+          if ! grep -qxF "export const defaultVersion = '$VERSION'" src/main.ts; then
+            echo "::error::Could not update the default Coursier version in src/main.ts"
+            exit 1
+          fi
 
       # Only pin the checksums of assets built by the coursier/coursier CI from the release tag.
       - name: Update Coursier checksums
+        if: steps.coursier.outputs.up-to-date != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.coursier.outputs.version }}
         shell: bash
         run: |
+          shopt -s nullglob
           assets=$(mktemp -d)
           gh release download "v$VERSION" --repo coursier/coursier --dir "$assets"
-          for asset in "$assets"/*; do
+          files=("$assets"/*)
+          if [[ ${#files[@]} -eq 0 ]]; then
+            echo "::error::No assets found for Coursier $VERSION"
+            exit 1
+          fi
+          for asset in "${files[@]}"; do
             gh attestation verify "$asset" \
               --repo coursier/coursier \
               --source-ref "refs/tags/v$VERSION" \
@@ -75,6 +100,7 @@ jobs:
           rm -rf "$assets"
 
       - name: Create pull request
+        if: steps.coursier.outputs.up-to-date != 'true'
         uses: peter-evans/create-pull-request@v8
         with:
           branch: update-coursier
