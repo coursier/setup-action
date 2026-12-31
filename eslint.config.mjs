@@ -1,8 +1,9 @@
+import { defineConfig } from "eslint/config";
 import stylistic from "@stylistic/eslint-plugin";
 import globals from "globals";
 import tseslint from "typescript-eslint";
 
-export default tseslint.config({
+export default defineConfig({
     ignores: ["**/dist/", "**/lib/", "**/test-build/", "**/node_modules/"],
 }, ...tseslint.configs.recommended, {
     plugins: {
@@ -20,8 +21,6 @@ export default tseslint.config({
     },
 
     rules: {
-        "eslint-comments/no-use": "off",
-        "import/no-namespace": "off",
         "no-unused-vars": "off",
         "@typescript-eslint/no-unused-vars": "error",
 
@@ -40,9 +39,9 @@ export default tseslint.config({
             allowExpressions: true,
         }],
 
-        "func-call-spacing": ["error", "never"],
+        "@stylistic/function-call-spacing": ["error", "never"],
         "@typescript-eslint/no-array-constructor": "error",
-        "@typescript-eslint/no-empty-interface": "error",
+        "@typescript-eslint/no-empty-object-type": "error",
         "@typescript-eslint/no-explicit-any": "warn",
         "@typescript-eslint/no-extraneous-class": "error",
         "@typescript-eslint/no-for-in-array": "error",
@@ -53,7 +52,6 @@ export default tseslint.config({
         "@typescript-eslint/no-unnecessary-qualifier": "error",
         "@typescript-eslint/no-unnecessary-type-assertion": "error",
         "@typescript-eslint/no-useless-constructor": "error",
-        "@typescript-eslint/no-var-requires": "error",
         "@typescript-eslint/prefer-for-of": "warn",
         "@typescript-eslint/prefer-function-type": "warn",
         "@typescript-eslint/prefer-includes": "error",
@@ -65,6 +63,5 @@ export default tseslint.config({
         "@stylistic/semi": ["error", "never"],
         "@stylistic/type-annotation-spacing": "error",
         "@typescript-eslint/unbound-method": "error",
-        "i18n-text/no-en": "off",
     },
 });

@@ -1,5 +1,8 @@
 import { describe, it } from 'node:test'
 import * as assert from 'node:assert/strict'
+import * as childProcess from 'node:child_process'
+import * as fs from 'node:fs'
+import * as os from 'node:os'
 import * as path from 'node:path'
 
 import {
@@ -7,28 +10,25 @@ import {
   checkExistingJavaHome,
   compareCoursierVersions,
   coursierDownloadUrl,
+  csCommandArgs,
+  defaultVersion,
+  envWithJavaToolOptions,
   getCoursierArchitecture,
   getReleaseTag,
+  isMissingAssetStatus,
+  mirrorsFileContent,
   parseCustomRepositories,
   parseExtraJvmArgs,
+  parseLauncher,
   parseMirrors,
+  parseVersionInput,
   quoteJavaToolOption,
-  splitMilestone,
   useVirtusLabRepo,
+  unixJarWrapper,
   validateLauncher,
+  windowsJarWrapper,
 } from './main'
 import pinnedChecksums from './checksums.json'
-
-describe('splitMilestone', () => {
-  it('splits milestone versions', () => {
-    assert.deepEqual(splitMilestone('2.1.25-M3'), ['2.1.25', 3])
-    assert.deepEqual(splitMilestone('2.1.25-M10'), ['2.1.25', 10])
-  })
-
-  it('sorts releases after all milestones', () => {
-    assert.deepEqual(splitMilestone('2.1.25'), ['2.1.25', Number.MAX_SAFE_INTEGER])
-  })
-})
 
 describe('compareCoursierVersions', () => {
   it('compares plain versions', () => {
@@ -49,6 +49,32 @@ describe('compareCoursierVersions', () => {
     assert.equal(compareCoursierVersions('2.1.25-M3', '2.1.25-M3'), 0)
   })
 
+  it('sorts release candidates after milestones, and before the release', () => {
+    assert.equal(compareCoursierVersions('2.1.25-RC1', '2.1.25-M3'), 1)
+    assert.equal(compareCoursierVersions('2.1.25-M3', '2.1.25-RC1'), -1)
+    assert.equal(compareCoursierVersions('2.1.25-RC1', '2.1.25'), -1)
+    assert.equal(compareCoursierVersions('2.1.25-RC2', '2.1.25-RC10'), -1)
+    assert.equal(compareCoursierVersions('2.1.25-RC1', '2.1.25-rc1'), 0)
+  })
+
+  it('sorts extra qualifiers after the version they extend', () => {
+    assert.equal(compareCoursierVersions('2.1.25-M3-1', '2.1.25-M3'), 1)
+    assert.equal(compareCoursierVersions('2.1.25-M3', '2.1.25-M3-1'), -1)
+    assert.equal(compareCoursierVersions('2.1.25-M3-1', '2.1.25-M4'), -1)
+    assert.equal(compareCoursierVersions('2.1.25-M3-2', '2.1.25-M3-10'), -1)
+    assert.equal(compareCoursierVersions('2.1.25-1', '2.1.25'), 1)
+  })
+
+  it('handles any number of release parts', () => {
+    assert.equal(compareCoursierVersions('2.1.25.1', '2.1.25'), 1)
+    assert.equal(compareCoursierVersions('2.1', '2.1.0'), 0)
+    assert.equal(compareCoursierVersions('2.1.0.0.1', '2.1.0.0.2'), -1)
+  })
+
+  it('rejects invalid versions', () => {
+    assert.throws(() => compareCoursierVersions('nightly', '2.1.25'), /Invalid Coursier version/)
+  })
+
   it('compares release parts before milestone numbers', () => {
     assert.equal(compareCoursierVersions('2.1.24', '2.1.25-M1'), -1)
     assert.equal(compareCoursierVersions('2.1.25-M1', '2.1.24'), 1)
@@ -67,6 +93,38 @@ describe('getReleaseTag', () => {
   })
 })
 
+describe('parseVersionInput', () => {
+  it('accepts release versions and nightly', () => {
+    assert.equal(parseVersionInput(''), '')
+    assert.equal(parseVersionInput('  '), '')
+    assert.equal(parseVersionInput('nightly'), 'nightly')
+    assert.equal(parseVersionInput('2.1.27'), '2.1.27')
+    assert.equal(parseVersionInput(' 2.1.25-M3 '), '2.1.25-M3')
+    assert.equal(parseVersionInput('2.1.0-RC1'), '2.1.0-RC1')
+  })
+
+  it('drops a leading v', () => {
+    assert.equal(parseVersionInput('v2.1.27'), '2.1.27')
+    assert.equal(parseVersionInput('v2.1.25-M3'), '2.1.25-M3')
+  })
+
+  it('rejects other values', () => {
+    for (const value of [
+      'vv2.1.27',
+      'latest',
+      'Nightly',
+      '2',
+      '2.1.27/../../x',
+      '/../../../../../attacker/repo/releases/download/v1',
+      '2.1.27 2.1.26',
+      'toString',
+      '../2.1.27',
+    ]) {
+      assert.throws(() => parseVersionInput(value), /Invalid version value/, value)
+    }
+  })
+})
+
 describe('useVirtusLabRepo', () => {
   it('is used on macOS arm64 before 2.1.16', () => {
     assert.equal(useVirtusLabRepo('2.1.15', 'darwin', 'arm64'), true)
@@ -78,6 +136,8 @@ describe('useVirtusLabRepo', () => {
   it('is used on Linux arm64 before 2.1.25-M3', () => {
     assert.equal(useVirtusLabRepo('2.1.24', 'linux', 'arm64'), true)
     assert.equal(useVirtusLabRepo('2.1.25-M2', 'linux', 'arm64'), true)
+    assert.equal(useVirtusLabRepo('2.1.25-M3-1', 'linux', 'arm64'), false)
+    assert.equal(useVirtusLabRepo('2.1.25-RC1', 'linux', 'arm64'), false)
     assert.equal(useVirtusLabRepo('2.1.25-M3', 'linux', 'arm64'), false)
     assert.equal(useVirtusLabRepo('2.1.25-M10', 'linux', 'arm64'), false)
     assert.equal(useVirtusLabRepo('2.1.25', 'linux', 'arm64'), false)
@@ -99,11 +159,11 @@ describe('getCoursierArchitecture', () => {
   it('maps Node architectures', () => {
     assert.equal(getCoursierArchitecture('x64'), 'x86_64')
     assert.equal(getCoursierArchitecture('arm64'), 'aarch64')
-    assert.equal(getCoursierArchitecture('arm'), 'aarch64')
   })
 
   it('rejects unsupported architectures', () => {
-    assert.throws(() => getCoursierArchitecture('ia32'), /does not have support for the ia32/)
+    assert.throws(() => getCoursierArchitecture('ia32'), /native launchers for the ia32/)
+    assert.throws(() => getCoursierArchitecture('arm'), /native launchers for the arm /)
   })
 })
 
@@ -116,11 +176,55 @@ describe('validateLauncher', () => {
     assert.equal(validateLauncher('launcher', 'a1.b_c-d'), 'a1.b_c-d')
   })
 
+  it('lower-cases values', () => {
+    assert.equal(validateLauncher('launcher', 'Static'), 'static')
+    assert.equal(validateLauncher('preferredLauncher', 'CONTAINER'), 'container')
+  })
+
   it('rejects invalid values', () => {
     assert.throws(() => validateLauncher('launcher', '../x'), /Invalid launcher value: \.\.\/x/)
     assert.throws(() => validateLauncher('preferredLauncher', '-x'), /Invalid preferredLauncher/)
     assert.throws(() => validateLauncher('launcher', 'a b'), /Invalid launcher/)
     assert.throws(() => validateLauncher('launcher', 'a/b'), /Invalid launcher/)
+  })
+})
+
+describe('parseLauncher', () => {
+  it('picks the default native launcher by default', () => {
+    assert.deepEqual(parseLauncher('', '', false), {
+      kind: 'native',
+      flavor: '',
+      fallbackToDefault: false,
+    })
+  })
+
+  it('picks JVM launchers', () => {
+    assert.deepEqual(parseLauncher('thin', '', false), { kind: 'jvm', type: 'thin' })
+    assert.deepEqual(parseLauncher('jvm', '', false), { kind: 'jvm', type: 'thin' })
+    assert.deepEqual(parseLauncher('assembly', '', true), { kind: 'jvm', type: 'assembly' })
+  })
+
+  it('picks native launcher flavors', () => {
+    assert.deepEqual(parseLauncher('static', '', true), {
+      kind: 'native',
+      flavor: 'static',
+      fallbackToDefault: false,
+    })
+    assert.deepEqual(parseLauncher('', 'static', true), {
+      kind: 'native',
+      flavor: 'static',
+      fallbackToDefault: true,
+    })
+    assert.deepEqual(parseLauncher('', '', true), {
+      kind: 'native',
+      flavor: 'container',
+      fallbackToDefault: false,
+    })
+  })
+
+  it('rejects invalid combinations', () => {
+    assert.throws(() => parseLauncher('', 'thin', false), /only accepts native launcher flavors/)
+    assert.throws(() => parseLauncher('static', 'container', false), /cannot both be set/)
   })
 })
 
@@ -176,6 +280,19 @@ describe('parseExtraJvmArgs', () => {
         '-J-XX:LogFile=/tmp/a.log',
       ],
     )
+  })
+
+  it('accepts property names with hyphens or segments starting with digits', () => {
+    assert.deepEqual(
+      parse('-Dscala-cli.foo=bar -Dorg.slf4j.simpleLogger.log.my-lib=debug -Da.1b'),
+      ['-J-Dscala-cli.foo=bar', '-J-Dorg.slf4j.simpleLogger.log.my-lib=debug', '-J-Da.1b'],
+    )
+  })
+
+  it('rejects -XX: options running commands, or with empty values', () => {
+    assert.throws(() => parse('-XX:OnError=sh'), /Invalid JVM argument/)
+    assert.throws(() => parse('-J-XX:OnOutOfMemoryError=kill'), /Invalid JVM argument/)
+    assert.throws(() => parse('-XX:Foo='), /Invalid JVM argument/)
   })
 
   it('mixes properties and JVM options', () => {
@@ -241,6 +358,18 @@ describe('parseExtraJvmArgs', () => {
     assert.deepEqual(parse('-Da=1 -Db=2'), ['-J-Da=1', '-J-Db=2'])
     assert.throws(() => parse('-Dfoo=a b'), /Invalid JVM argument: b/)
   })
+
+  it('takes a single line ending with a newline as a single arg if needed', () => {
+    // as given by a YAML block scalar
+    assert.deepEqual(parse('-Dcoursier.cache=/path/with some spaces/cache\n'), [
+      '-J-Dcoursier.cache=/path/with some spaces/cache',
+    ])
+    assert.deepEqual(parse('\n  -Dfoo=a b  \n\n'), ['-J-Dfoo=a b'])
+    // the space-separated form still works there
+    assert.deepEqual(parse('-Xmx2g -Dfoo=bar\n'), ['-J-Xmx2g', '-J-Dfoo=bar'])
+    assert.deepEqual(parse('-Xmx2g\n'), ['-J-Xmx2g'])
+    assert.throws(() => parse('-Xmx2g foo\n'), /Invalid JVM argument: -Xmx2g foo/)
+  })
 })
 
 describe('quoteJavaToolOption', () => {
@@ -259,6 +388,74 @@ describe('quoteJavaToolOption', () => {
   it('single-quotes double quotes', () => {
     assert.equal(quoteJavaToolOption('-Dfoo=a"b c'), `"-Dfoo=a"'"'"b c"`)
     assert.equal(quoteJavaToolOption('-Dfoo="x"'), `"-Dfoo="'"'"x"'"'""`)
+  })
+})
+
+describe('isMissingAssetStatus', () => {
+  it('only accepts not found statuses', () => {
+    assert.equal(isMissingAssetStatus(404), true)
+    assert.equal(isMissingAssetStatus(410), true)
+    for (const status of [undefined, 401, 403, 407, 408, 429, 500, 503]) {
+      assert.equal(isMissingAssetStatus(status), false, String(status))
+    }
+  })
+})
+
+describe('csCommandArgs', () => {
+  const repositories = {
+    disableDefaultRepos: true,
+    customRepositories: ['https://a', 'ivy2Local'],
+  }
+
+  it('passes the repository options right after the command name', () => {
+    assert.deepEqual(csCommandArgs('java', ['--jvm', '21', '-version'], repositories), [
+      'java',
+      '--no-default',
+      '-r',
+      'https://a',
+      '-r',
+      'ivy2Local',
+      '--jvm',
+      '21',
+      '-version',
+    ])
+    assert.deepEqual(
+      csCommandArgs('install', ['--contrib', 'sbt'], {
+        disableDefaultRepos: false,
+        customRepositories: ['https://a'],
+      }),
+      ['install', '-r', 'https://a', '--contrib', 'sbt'],
+    )
+  })
+
+  it('passes no repository options when not asked to', () => {
+    assert.deepEqual(csCommandArgs('version', []), ['version'])
+    assert.deepEqual(csCommandArgs('--help', []), ['--help'])
+  })
+})
+
+describe('envWithJavaToolOptions', () => {
+  it('sets JAVA_TOOL_OPTIONS', () => {
+    assert.deepEqual(envWithJavaToolOptions({ A: 'a', B: undefined }, '-Dx=1', 'linux'), {
+      A: 'a',
+      JAVA_TOOL_OPTIONS: '-Dx=1',
+    })
+  })
+
+  it('appends to an existing JAVA_TOOL_OPTIONS', () => {
+    assert.deepEqual(envWithJavaToolOptions({ JAVA_TOOL_OPTIONS: '-Dy=2' }, '-Dx=1', 'linux'), {
+      JAVA_TOOL_OPTIONS: '-Dy=2 -Dx=1',
+    })
+  })
+
+  it('merges other spellings of the name on Windows only', () => {
+    assert.deepEqual(envWithJavaToolOptions({ Java_Tool_Options: '-Dy=2' }, '-Dx=1', 'win32'), {
+      JAVA_TOOL_OPTIONS: '-Dy=2 -Dx=1',
+    })
+    assert.deepEqual(envWithJavaToolOptions({ Java_Tool_Options: '-Dy=2' }, '-Dx=1', 'linux'), {
+      Java_Tool_Options: '-Dy=2',
+      JAVA_TOOL_OPTIONS: '-Dx=1',
+    })
   })
 })
 
@@ -337,6 +534,13 @@ describe('parseMirrors', () => {
     assert.deepEqual(parseMirrors('# only a comment\n'), [])
   })
 
+  it('escapes backslashes', () => {
+    assert.deepEqual(parseMirrors('https://a=file:///C:\\mirror'), [
+      'setupActionMirror0.from=https://a',
+      'setupActionMirror0.to=file:///C:\\\\mirror',
+    ])
+  })
+
   it('rejects entries without =', () => {
     assert.throws(() => parseMirrors('a=b\nfoo'), /Invalid mirror entry \(expected from=to\): foo/)
   })
@@ -347,9 +551,27 @@ describe('parseMirrors', () => {
   })
 })
 
+describe('mirrorsFileContent', () => {
+  const lines = ['m.from=a', 'm.to=b']
+
+  it('writes the lines', () => {
+    assert.equal(mirrorsFileContent(undefined, lines), 'm.from=a\nm.to=b\n')
+    assert.equal(mirrorsFileContent('', lines), 'm.from=a\nm.to=b\n')
+  })
+
+  it('separates the content of the user file with a blank line', () => {
+    assert.equal(
+      mirrorsFileContent('u.from=c\nu.to=d\n', lines),
+      'u.from=c\nu.to=d\n\nm.from=a\nm.to=b\n',
+    )
+    assert.equal(mirrorsFileContent('u.to=d', lines), 'u.to=d\n\nm.from=a\nm.to=b\n')
+    assert.equal(mirrorsFileContent('u.to=d\\', lines), 'u.to=d\\\n\nm.from=a\nm.to=b\n')
+  })
+})
+
 describe('coursierDownloadUrl', () => {
-  const coursierBase = 'https://github.com/coursier/coursier//releases/download'
-  const virtusLabBase = 'https://github.com/VirtusLab/coursier-m1//releases/download'
+  const coursierBase = 'https://github.com/coursier/coursier/releases/download'
+  const virtusLabBase = 'https://github.com/VirtusLab/coursier-m1/releases/download'
 
   it('builds Linux URLs', () => {
     assert.equal(
@@ -418,7 +640,7 @@ describe('coursierDownloadUrl', () => {
   })
 
   it('rejects unknown platforms and architectures', () => {
-    assert.throws(() => coursierDownloadUrl('2.1.26', 'freebsd', 'x64', ''), /Unknown/)
+    assert.throws(() => coursierDownloadUrl('2.1.26', 'freebsd', 'x64', ''), /Unsupported platform/)
     assert.throws(() => coursierDownloadUrl('2.1.26', 'linux', 'ia32', ''), /ia32/)
   })
 })
@@ -440,9 +662,33 @@ describe('checkChecksumRequirement', () => {
     assert.throws(() => checkChecksumRequirement('nightly', true, checksums), /nightly/)
   })
 
-  it('accepts the versions of the actual checksum table when required', () => {
-    for (const version of Object.keys(pinnedChecksums)) {
-      assert.doesNotThrow(() => checkChecksumRequirement(version, true))
+  it('ignores the properties inherited from Object.prototype', () => {
+    assert.throws(() => checkChecksumRequirement('toString', true, checksums), /toString/)
+    assert.throws(() => checkChecksumRequirement('constructor', true, checksums), /constructor/)
+    assert.throws(() => checkChecksumRequirement('__proto__', true, checksums), /__proto__/)
+  })
+
+  it('accepts the default version when required', () => {
+    assert.doesNotThrow(() => checkChecksumRequirement(defaultVersion, true))
+  })
+
+  it('pins the default launchers of the default version', () => {
+    const checksums: { [version: string]: { [asset: string]: string } } = pinnedChecksums
+    assert.ok(Object.hasOwn(checksums, defaultVersion), `no checksums for ${defaultVersion}`)
+    const versionChecksums = checksums[defaultVersion]
+    const nativeAssets = [
+      ['linux', 'x64', ''],
+      ['linux', 'arm64', ''],
+      ['darwin', 'x64', ''],
+      ['darwin', 'arm64', ''],
+      ['win32', 'x64', ''],
+      ['win32', 'arm64', 'jvm'],
+    ].map(([platform, arch, launcher]) => {
+      const url = coursierDownloadUrl(defaultVersion, platform, arch, launcher)
+      return url.slice(url.lastIndexOf('/') + 1)
+    })
+    for (const asset of ['coursier', 'coursier.jar', ...nativeAssets]) {
+      assert.match(versionChecksums[asset] ?? '', /^[0-9a-f]{64}$/, `checksum of ${asset}`)
     }
   })
 })
@@ -480,8 +726,55 @@ describe('checkExistingJavaHome', () => {
     assert.deepEqual(checkExistingJavaHome('', '', 'linux', existing([])), { keep: false })
   })
 
-  it('ignores JAVA_HOME when the jvm input is set, without checking it', () => {
-    const exists = (): boolean => assert.fail('should not check files')
+  it('ignores JAVA_HOME when the jvm input is set, still reporting it if invalid', () => {
+    const exists = existing([path.join(javaHome, 'bin', 'java')])
     assert.deepEqual(checkExistingJavaHome('21', javaHome, 'linux', exists), { keep: false })
+    assert.deepEqual(checkExistingJavaHome('21', javaHome, 'linux', existing([])), {
+      keep: false,
+      invalidJavaHome: javaHome,
+    })
+    assert.deepEqual(checkExistingJavaHome('21', undefined, 'linux', existing([])), { keep: false })
+  })
+})
+
+describe('unixJarWrapper', () => {
+  // Runs the wrapper with a fake java printing its args
+  it('passes -J-… args to java', { skip: process.platform === 'win32' }, () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cs-wrapper-test-'))
+    try {
+      fs.mkdirSync(path.join(dir, 'bin'))
+      fs.writeFileSync(path.join(dir, 'bin', 'java'), '#!/bin/sh\nprintf "[%s]\\n" "$@"\n', {
+        mode: 0o755,
+      })
+      fs.writeFileSync(path.join(dir, 'cs'), unixJarWrapper('coursier.jar'), { mode: 0o755 })
+      const output = childProcess.execFileSync(
+        path.join(dir, 'cs'),
+        ['-J-Dfoo=a b', 'install', 'x y', '-J-Xmx1g', '*', '-Jfoo', ''],
+        { env: { ...process.env, JAVA_HOME: dir }, encoding: 'utf8' },
+      )
+      assert.deepEqual(output.split('\n'), [
+        '[-Dfoo=a b]',
+        '[-Xmx1g]',
+        '[-jar]',
+        `[${path.join(dir, 'coursier.jar')}]`,
+        '[install]',
+        '[x y]',
+        '[*]',
+        '[-Jfoo]',
+        '[]',
+        '',
+      ])
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('windowsJarWrapper', () => {
+  it('uses CRLF line endings', () => {
+    const wrapper = windowsJarWrapper('coursier.jar')
+    assert.match(wrapper, /^@echo off\r\n/)
+    assert.equal(wrapper.replace(/\r\n/g, '').includes('\n'), false)
+    assert.match(wrapper, /"%JAVA%" -jar "%~dp0coursier\.jar" %\*\r\n$/)
   })
 })

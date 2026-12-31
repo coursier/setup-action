@@ -18,15 +18,15 @@ inputs:
     required: false
     default: 'sbtn'
   version:
-    description: 'Coursier version to install (use "nightly" for the latest nightly build from https://github.com/coursier/coursier/releases/tag/nightly)'
+    description: 'Coursier version to install, such as "2.1.25" (a leading "v" is accepted and dropped). Use "nightly" for the latest nightly build from https://github.com/coursier/coursier/releases/tag/nightly'
     required: false
     default: ''
   customRepositories:
-    description: 'List of extra repositories passed to every cs command, separated by pipes (|) or newlines. Empty entries are ignored. See https://get-coursier.io/docs/other-repositories'
+    description: 'List of extra repositories passed to the cs commands installing the JVM and the apps, separated by pipes (|) or newlines. Empty entries are ignored. See https://get-coursier.io/docs/other-repositories'
     required: false
     default: ''
   disableDefaultRepos:
-    description: 'Set to true to pass --no-default to every cs command, so that only customRepositories are used'
+    description: 'Set to true to pass --no-default to the cs commands installing the JVM and the apps, so that only customRepositories are used'
     required: false
     default: 'false'
   mirrors:
@@ -34,11 +34,11 @@ inputs:
     required: false
     default: ''
   extraJvmArgs:
-    description: 'JVM arguments passed to every cs invocation: -D<key>[=<value>] properties, -Xmx / -Xms / -Xss memory settings and -XX: options, optionally prefixed with -J (e.g. -Xmx2g -Dhttps.proxyHost=proxy.example.com). Space-separated, or one argument per line, allowing spaces in values, when the input spans several lines. Native launchers only get -D properties.'
+    description: 'JVM arguments passed to every cs invocation: -D<key>[=<value>] properties, -Xmx / -Xms / -Xss memory settings and -XX: options, optionally prefixed with -J (e.g. -Xmx2g -Dhttps.proxyHost=proxy.example.com). Space-separated, or one argument per line, allowing spaces in values, when the input spans several lines (a single line ending with a newline, as with extraJvmArgs: |, is one argument when splitting it on spaces would give invalid arguments). Native launchers only get -D properties.'
     required: false
     default: ''
   requireChecksum:
-    description: 'Whether to require the downloaded Coursier launcher to be checked against a checksum pinned in the action. Only the default Coursier version has pinned checksums, so when enabled, version must be left empty (or set to the default version).'
+    description: 'Whether to require the downloaded Coursier launcher to be checked against a checksum pinned in the action. Only the default Coursier version has pinned checksums, so when enabled, version must be left empty (or set to the default version). A launcher already in the tool cache (as on self-hosted runners) is not checked again.'
     required: false
     default: 'false'
   useContainerImage:
@@ -50,14 +50,14 @@ inputs:
     required: false
     default: ''
   preferredLauncher:
-    description: 'Preferred native Coursier launcher flavor (for example, "container", "compat", or "static"). Falls back to the default launcher when the flavored launcher returns a 4xx HTTP response. JVM launcher values are not accepted.'
+    description: 'Preferred native Coursier launcher flavor (for example, "container", "compat", or "static"). Falls back to the default launcher when the flavored launcher is not found (HTTP 404 or 410); other download errors, such as rate limiting, make the action fail. JVM launcher values are not accepted.'
     required: false
     default: ''
 outputs:
   cs-version:
     description: 'Version of the installed Coursier, as reported by "cs version" (e.g. the actual nightly version when version is "nightly")'
   java-home:
-    description: 'JAVA_HOME in effect after the action: the JVM installed by Coursier, or the pre-existing JAVA_HOME when no jvm input was given and JAVA_HOME was already set'
+    description: 'JAVA_HOME in effect after the action: the JVM installed by Coursier, or the pre-existing JAVA_HOME when no jvm input was given and JAVA_HOME was already set to a valid JVM (containing bin/java)'
   cs-bin-dir:
     description: 'Directory the apps were installed to (also exported as COURSIER_BIN_DIR). Only set when apps are installed; not set (so it evaluates to an empty string) when apps is empty'
 runs:

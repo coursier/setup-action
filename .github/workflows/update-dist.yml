@@ -4,6 +4,10 @@ on:
     branches:
     - main
 
+permissions:
+  contents: write
+  pull-requests: write
+
 concurrency:
   group: update-dist-${{ github.ref }}
   cancel-in-progress: false
@@ -36,6 +40,9 @@ jobs:
           title: Update dist
 
       - name: Check Pull Request
+        env:
+          PR_NUMBER: ${{ steps.cpr.outputs.pull-request-number }}
+          PR_URL: ${{ steps.cpr.outputs.pull-request-url }}
         run: |
-          echo "Pull Request Number - ${{ steps.cpr.outputs.pull-request-number }}"
-          echo "Pull Request URL - ${{ steps.cpr.outputs.pull-request-url }}"
+          echo "Pull Request Number - $PR_NUMBER"
+          echo "Pull Request URL - $PR_URL"

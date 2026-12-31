@@ -16,6 +16,8 @@ jobs:
   test:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -81,12 +83,14 @@ jobs:
       uses: ./
       with:
         jvm: ${{ matrix.jvm }}
-        version: ${{ runner.os == 'Windows' && runner.arch == 'ARM64' && 'nightly' || '' }}
         # Windows ARM64 has no native sbtn launcher yet
         apps: ${{ runner.os == 'Windows' && runner.arch == 'ARM64' && 'sbt ammonite bloop' || 'sbt sbtn ammonite bloop' }}
 
     # - uses: coursier/cache-action@v5
-    - run: echo cs-version=${{ steps.cs-setup.outputs.cs-version }}
+    - run: echo "cs-version=$CS_VERSION"
+      shell: bash
+      env:
+        CS_VERSION: ${{ steps.cs-setup.outputs.cs-version }}
     - run: echo $PATH
 
     # test Java
@@ -211,13 +215,15 @@ jobs:
         launcher: ${{ matrix.launcher }}
         apps: ''
 
-    - run: echo cs-version=${{ steps.cs-setup-jvm-launcher.outputs.cs-version }}
     - name: Verify default version output
       shell: bash
+      env:
+        CS_VERSION: ${{ steps.cs-setup-jvm-launcher.outputs.cs-version }}
       run: |
-        expected="$(sed -n "s/^const defaultVersion = '\(.*\)'$/\1/p" src/main.ts)"
+        echo "cs-version=$CS_VERSION"
+        expected="$(sed -n "s/^export const defaultVersion = '\(.*\)'$/\1/p" src/main.ts)"
         test -n "$expected"
-        test "${{ steps.cs-setup-jvm-launcher.outputs.cs-version }}" = "$expected"
+        test "$CS_VERSION" = "$expected"
     - run: cs --help
     - run: java -version
 
@@ -240,6 +246,30 @@ jobs:
         else
           echo "::error::extraJvmArgs test: -Xmx321m not found in the VM log of cs"
           cat .ci-tmp/cs-vm.log || true
+          exit 1
+        fi
+
+    # test that a property value with spaces, on a single line of a YAML block
+    # scalar, reaches cs as a single argument (see the extraJvmArgs test of the
+    # test job). Installing a JVM fetches the JVM index through the coursier
+    # cache. This changes JAVA_HOME, so keep it last.
+    - name: Test extraJvmArgs passes property values with spaces to cs
+      uses: ./
+      with:
+        launcher: ${{ matrix.launcher }}
+        jvm: '17'
+        apps: ''
+        extraJvmArgs: |
+          -Dcoursier.cache=.ci-tmp/jvm launcher cache
+    - name: Verify extraJvmArgs changed the coursier cache location
+      shell: bash
+      run: |
+        index_dir=".ci-tmp/jvm launcher cache/https/github.com/coursier/jvm-index/raw/master"
+        if [ -n "$(find "$index_dir" -type f -name '*.json' 2>/dev/null)" ]; then
+          echo "extraJvmArgs correctly passed to cs (JVM index cached under the custom cache)"
+        else
+          echo "::error::extraJvmArgs test: no JVM index found under $index_dir"
+          find .ci-tmp || true
           exit 1
         fi
 
@@ -291,6 +321,8 @@ jobs:
   test-nightly:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -318,11 +350,13 @@ jobs:
           ammonite
           bloop
 
-    - run: echo cs-version=${{ steps.cs-setup-nightly.outputs.cs-version }}
     - name: Verify nightly version output
       shell: bash
+      env:
+        CS_VERSION: ${{ steps.cs-setup-nightly.outputs.cs-version }}
       run: |
-        version="${{ steps.cs-setup-nightly.outputs.cs-version }}"
+        version="$CS_VERSION"
+        echo "cs-version=$version"
         test "$version" != "nightly"
         [[ "$version" =~ ^[0-9]+\.[0-9]+ ]]
     - run: cs --help
@@ -550,6 +584,10 @@ jobs:
         fi
         check_log unpinned-version '::error::requireChecksum is enabled, but there are no pinned checksums for Coursier 2.1.25'
 
+        # the default version has pinned checksums: the downloaded launcher is verified
+        run_action pinned-version INPUT_REQUIRECHECKSUM=true RUNNER_TOOL_CACHE="$RUNNER_TEMP/empty-tool-cache" || { cat .ci-tmp/pinned-version/log; exit 1; }
+        check_log pinned-version 'Verified SHA-256 of cs-'
+
   test-jvm-index:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -602,6 +640,7 @@ jobs:
 
   test-custom-repositories:
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     permissions:
       contents: read
     strategy:
